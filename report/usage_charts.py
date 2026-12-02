@@ -762,6 +762,8 @@ def pie_chart(window: dict, color_of: dict, value_key: str = "total_tokens") -> 
     スライスは量の多い順ではなく、Claude → Codex → Other のグループ順に
     配置する（グループ内は value_key の降順）。
     value_key は "total_tokens"（利用量）か "api_equivalent_cost_usd"（金額）。
+    スライス内には % ではなく値そのものを置き（割合10%以上のみ）、
+    % は凡例側に小さく併記する（2026-12-02 ユーザー決定）。
     """
     ms = []
     for group in GROUPS:
@@ -785,12 +787,14 @@ def pie_chart(window: dict, color_of: dict, value_key: str = "total_tokens") -> 
         else:
             paths.append(f'<path d="M {cx} {cy} L {x0:.1f} {y0:.1f} A {r} {r} 0 {large} 1 {x1:.1f} {y1:.1f} Z" '
                          f'fill="{color}" stroke="#fff" stroke-width="1.5"/>')
-        if frac >= 0.05:
+        if frac >= 0.10:
             am = math.radians(angle + sweep / 2)
             lx, ly = cx + r * 0.62 * math.cos(am), cy + r * 0.62 * math.sin(am)
+            val = (fmt_m(m[value_key]) if value_key == "total_tokens"
+                   else f"${m[value_key]:,.2f}")
             labels.append(f'<text x="{lx:.1f}" y="{ly:.1f}" font-size="12" font-weight="bold" '
                           f'fill="#fff" text-anchor="middle" dominant-baseline="central">'
-                          f'{frac * 100:.0f}%</text>')
+                          f'{val}</text>')
         angle += sweep
     svg = (f'<svg viewBox="0 0 200 200" role="img" aria-label="利用割合" '
            f'style="width:min(200px,44vw);height:auto;flex:none">{"".join(paths)}{"".join(labels)}</svg>')
@@ -805,7 +809,8 @@ def pie_chart(window: dict, color_of: dict, value_key: str = "total_tokens") -> 
             name = display_name(m["model"])
             legend.append(
                 f'<div><span style="display:inline-block;width:10px;height:10px;'
-                f'background:{color_of.get(name, "#666")};margin-right:6px"></span>{name}</div>')
+                f'background:{color_of.get(name, "#666")};margin-right:6px"></span>{name}'
+                f'<span class="pie-pct">{m[value_key] / total * 100:.1f}%</span></div>')
     return (f'<div style="display:flex;gap:16px;align-items:flex-start;justify-content:center">{svg}'
             f'<div style="font-size:12px;line-height:1.35;min-width:0">{"".join(legend)}</div></div>')
 
@@ -857,6 +862,7 @@ p{{margin:4px 0 8px}}
 #tab-monthly:checked ~ .controls label[for='tab-monthly']{{background:#1a1a1a;color:#fff;border-color:#1a1a1a}}
 .chart{{border:1px solid #ddd;border-radius:8px;padding:10px 12px;background:#fff;position:relative}}
 .pie-group{{position:relative}}
+.pie-pct{{color:#888;font-size:11px;margin-left:6px}}
 .drag-handle{{position:absolute;top:2px;right:4px;color:#aaa;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;font-size:16px;line-height:1;padding:10px;z-index:2}}
 .drag-slot{{border:1px dashed #bbb;border-radius:8px}}
 .drag-float{{position:fixed;z-index:50;margin:0;opacity:.92;box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none}}
@@ -903,6 +909,7 @@ body{{background:#121212;color:#e8e8e8}}
 .model-scroll button.active{{background:#fff;color:#000;border-color:#fff}}
 .drag-slot{{border-color:#444}}
 .rname.out{{color:#e8e8e8}}
+.pie-pct{{color:#aaa}}
 }}
 </style>
 </head><body>

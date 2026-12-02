@@ -1,0 +1,139 @@
+// ライブ取得モード: aggregator API から Python 版 fetch_all と同じ形の
+// body / daily を組み立てる。取得は最大2リクエスト:
+//   (a) group_by=day_model で月次末日（昨日）から遡る60日分
+//   (b) 日次表の対象日が (a) の範囲外のときだけ group_by=model で追加取得
+// 日付ルールは render.mjs の reportDates を使う。
+import { reportDates, groupOf, addDaysISO } from "./render.mjs";
+
+let requestCount = 0;
+export function getRequestCount() {
+  return requestCount;
+}
+
+async function fetchReport(baseUrl, apiKey, frm, to, groupBy) {
+  const url = `${baseUrl}/v1/report?group_by=${groupBy}&from=${frm}&to=${to}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  requestCount += 1;
+  if (!res.ok) {
+    throw new Error(`aggregator API ${res.status}: ${url}`);
+  }
+  return res.json();
+}
+
+// [from, to] の日付 ISO を昇順に列挙する
+function dateRange(from, to) {
+  const out = [];
+  for (let d = from; ; d = addDaysISO(d, 1)) {
+    out.push(d);
+    if (d === to) break;
+  }
+  return out;
+}
+
+export async function fetchLive(baseUrl, apiKey, now = new Date()) {
+  const base = baseUrl.replace(/\/+$/, "");
+  const dates = reportDates(now);
+  const dailyDate = dates.daily;
+  const [wf, wt] = dates.week;
+  const [mf, mt] = dates.month;
+  // build_html のタイトル日付は JST の当日（Python 版 build_html の
+  // today.strftime と同じ）。reportDates の daily は 12:00 前は前日に
+  // なるため、当日は別に求める。
+  const jstNow = new Date(now.getTime() + 9 * 3600 * 1000);
+  const titleDate =
+    jstNow.getUTCHours() >= 12 ? dailyDate : addDaysISO(dailyDate, 1);
+
+  // (a) 60日分の day_model
+  const rangeFrom = addDaysISO(mt, -59);
+  const dm = await fetchReport(base, apiKey, rangeFrom, mt, "day_model");
+
+  // by_day_models: 60日すべての日付をキーに持つ（実測の無い日は {}）
+  const byDayModels = {};
+  for (const d of dateRange(rangeFrom, mt)) byDayModels[d] = {};
+  for (const g of dm.groups ?? []) {
+    if (!(g.group in byDayModels)) byDayModels[g.group] = {};
+    byDayModels[g.group][g.model] = {
+      total_tokens: g.total_tokens,
+      api_equivalent_cost_usd: g.api_equivalent_cost_usd,
+    };
+  }
+
+  // ウィンドウ（週次・月次）の組み立て。by_model の並びは API の
+  // group_by=model 応答（モデル名昇順）に合わせる。
+  function buildWindow(from, to) {
+    const days = dateRange(from, to);
+    const modelAgg = new Map();
+    const byDay = days.map((date) => {
+      const models = byDayModels[date] ?? {};
+      let totalTokens = 0;
+      let totalCost = 0.0;
+      const vendors = {};
+      for (const [model, v] of Object.entries(models)) {
+        totalTokens += v.total_tokens;
+        totalCost += v.api_equivalent_cost_usd;
+        const grp = groupOf(model);
+        const agg = (vendors[grp] ??= {
+          total_tokens: 0,
+          api_equivalent_cost_usd: 0.0,
+        });
+        agg.total_tokens += v.total_tokens;
+        agg.api_equivalent_cost_usd += v.api_equivalent_cost_usd;
+      }
+      return {
+        date,
+        total_tokens: totalTokens,
+        api_equivalent_cost_usd: totalCost,
+        vendors,
+      };
+    });
+    for (const date of days) {
+      for (const g of dm.groups ?? []) {
+        if (g.group !== date) continue;
+        let agg = modelAgg.get(g.model);
+        if (!agg) {
+          agg = {
+            model: g.model,
+            total_tokens: 0,
+            api_equivalent_cost_usd: 0.0,
+            records: 0,
+          };
+          modelAgg.set(g.model, agg);
+        }
+        agg.total_tokens += g.total_tokens;
+        agg.api_equivalent_cost_usd += g.api_equivalent_cost_usd;
+        agg.records += g.records;
+      }
+    }
+    const byModel = [...modelAgg.values()].sort((a, b) =>
+      a.model < b.model ? -1 : a.model > b.model ? 1 : 0,
+    );
+    return { from, to, by_model: byModel, by_day: byDay };
+  }
+
+  const body = {
+    last_7d: buildWindow(wf, wt),
+    last_30d: buildWindow(mf, mt),
+    by_day_models: byDayModels,
+  };
+
+  // daily report（group_by=model の応答と同じ形）
+  let daily;
+  if (dailyDate >= rangeFrom && dailyDate <= mt) {
+    const groups = (dm.groups ?? [])
+      .filter((g) => g.group === dailyDate)
+      .map((g) => ({
+        group: g.model,
+        total_tokens: g.total_tokens,
+        api_equivalent_cost_usd: g.api_equivalent_cost_usd,
+        records: g.records,
+      }));
+    daily = { from: dailyDate, to: dailyDate, group_by: "model", groups };
+  } else {
+    // (b) 対象日が60日範囲の外（JST 12:00 以降で対象日 = 当日など）
+    daily = await fetchReport(base, apiKey, dailyDate, dailyDate, "model");
+  }
+
+  return { body, daily, dailyDate, titleDate };
+}
