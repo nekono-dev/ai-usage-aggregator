@@ -107,6 +107,8 @@ _GROUP_EXPR = {
     "day": "substr(occurred_at, 1, 10)",
     "model": "model",
     "agent": "agent",
+    # 日×モデル: SQL は day と同じ（呼び出し側が model でも分ける）
+    "day_model": "substr(occurred_at, 1, 10)",
 }
 
 

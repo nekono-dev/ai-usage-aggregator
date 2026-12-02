@@ -236,23 +236,31 @@ def _with_cost(row: dict) -> dict:
 @app.get("/v1/report", dependencies=[Depends(require_api_key)])
 def report(date_from: str | None = Query(default=None, alias="from"),
            date_to: str | None = Query(default=None, alias="to"),
-           group_by: str = Query(default="day", pattern="^(day|model|agent)$")) -> dict:
+           group_by: str = Query(default="day",
+                                 pattern="^(day|model|agent|day_model)$")) -> dict:
     today = date.today()
     d_to = date_to or today.isoformat()
     d_from = date_from or (today - timedelta(days=29)).isoformat()
 
     # (グループ, model, billing) 単位の行を、モデル別単価でコスト換算してから合算する
-    grouped: dict[str, dict] = {}
+    # day_model のときだけグループを (日, モデル) 単位にし、model を返す
+    grouped: dict = {}
     for row in store.aggregate(d_from, d_to, group_by):
         cost, _source = prices.estimate_cost(
             row["model"], row["input_tokens"], row["output_tokens"],
             row["cache_read_tokens"], row["cache_write_tokens"])
-        g = grouped.setdefault(row["grp"], {
+        if group_by == "day_model":
+            gkey = (row["grp"], row["model"])
+        else:
+            gkey = row["grp"]
+        g = grouped.setdefault(gkey, {
             "group": row["grp"], "input_tokens": 0, "output_tokens": 0,
             "cache_read_tokens": 0, "cache_write_tokens": 0,
             "records": 0, "api_cost_usd": 0.0, "api_equivalent_cost_usd": 0.0,
             "by_billing": {},
         })
+        if group_by == "day_model":
+            g["model"] = row["model"]
         for key in ("input_tokens", "output_tokens", "cache_read_tokens",
                     "cache_write_tokens", "records"):
             g[key] += row[key]
