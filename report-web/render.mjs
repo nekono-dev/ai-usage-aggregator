@@ -826,14 +826,15 @@ export function pieChart(window, colorOf, valueKey = "total_tokens") {
           `fill="${color}" stroke="#fff" stroke-width="1.5"/>`,
       );
     }
-    if (frac >= 0.05) {
+    if (frac >= 0.10) {
       const am = (angle + sweep / 2) * DEG;
       const lx = cx + r * 0.62 * Math.cos(am);
       const ly = cy + r * 0.62 * Math.sin(am);
+      const val = valueKey === "total_tokens" ? fmtM(m[valueKey]) : fmtCost(m[valueKey]);
       labels.push(
         `<text x="${pyFixed(lx, 1)}" y="${pyFixed(ly, 1)}" font-size="12" font-weight="bold" ` +
           `fill="#fff" text-anchor="middle" dominant-baseline="central">` +
-          `${pyFixed(frac * 100, 0)}%</text>`,
+          `${val}</text>`,
       );
     }
     angle += sweep;
@@ -851,7 +852,8 @@ export function pieChart(window, colorOf, valueKey = "total_tokens") {
       const name = displayName(m.model);
       legend.push(
         `<div><span style="display:inline-block;width:10px;height:10px;` +
-          `background:${getD(colorOf, name, "#666")};margin-right:6px"></span>${name}</div>`,
+          `background:${getD(colorOf, name, "#666")};margin-right:6px"></span>${name}` +
+          `<span class="pie-pct">${pyFixed((m[valueKey] / total) * 100, 1)}%</span></div>`,
       );
     }
   }
@@ -912,6 +914,7 @@ p{margin:4px 0 8px}
 #tab-monthly:checked ~ .controls label[for='tab-monthly']{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
 .chart{border:1px solid #ddd;border-radius:8px;padding:10px 12px;background:#fff;position:relative}
 .pie-group{position:relative}
+.pie-pct{color:#888;font-size:11px;margin-left:6px}
 .drag-handle{position:absolute;top:2px;right:4px;color:#aaa;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;font-size:16px;line-height:1;padding:10px;z-index:2}
 .drag-slot{border:1px dashed #bbb;border-radius:8px}
 .drag-float{position:fixed;z-index:50;margin:0;opacity:.92;box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none}
@@ -958,6 +961,7 @@ body{background:#121212;color:#e8e8e8}
 .model-scroll button.active{background:#fff;color:#000;border-color:#fff}
 .drag-slot{border-color:#444}
 .rname.out{color:#e8e8e8}
+.pie-pct{color:#aaa}
 }
 </style>
 </head><body>
