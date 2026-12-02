@@ -334,7 +334,7 @@ PRICES = {
 FALLBACK_MODEL = {"claude": "claude-sonnet-5-5", "gpt": "gpt-6.1-sol",
                   "codex": "gpt-6.1-sol"}
 # カテゴリの並び・色はレポート全体で共通（凡例は単価グラフブロックの
-# 最上部に一度だけ置く）
+# 題目の直下に一度だけ置く）
 CATS = (("cache_read", "キャッシュ読", "#9aa5b1"),
         ("cache_write", "キャッシュ書", "#f59e0b"),
         ("input", "入力", "#2563eb"),
@@ -400,8 +400,8 @@ def unit_price_chart(window: dict, color_of: dict) -> str:
                      for _i, n, c in CATS)
     parts = ['<div class="chart seg" data-key="unitprice">'
              '<span class="drag-handle">⠿</span>'
-             f'<div class="cat-legend">{legend}</div>'
              '<div class="pie-title">モデル別単価（$/1M）</div>'
+             f'<div class="cat-legend">{legend}</div>'
              '<div data-uprice>']
     for it in items:
         w = it["eff"] / mx * 100

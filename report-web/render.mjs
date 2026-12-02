@@ -313,7 +313,7 @@ export const FALLBACK_MODEL = {
   codex: "gpt-6.1-sol",
 };
 // カテゴリの並び・色はレポート全体で共通（凡例は単価グラフブロックの
-// 最上部に一度だけ置く）
+// 題目の直下に一度だけ置く）
 export const CATS = [
   ["cache_read", "キャッシュ読", "#9aa5b1"],
   ["cache_write", "キャッシュ書", "#f59e0b"],
@@ -390,8 +390,8 @@ export function unitPriceChart(window, colorOf) {
   const parts = [
     '<div class="chart seg" data-key="unitprice">' +
       '<span class="drag-handle">⠿</span>' +
-      `<div class="cat-legend">${legend}</div>` +
       '<div class="pie-title">モデル別単価（$/1M）</div>' +
+      `<div class="cat-legend">${legend}</div>` +
       "<div data-uprice>",
   ];
   for (const it of items) {
