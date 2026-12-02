@@ -296,6 +296,134 @@ export function modelChart(window, colorOf) {
   );
 }
 
+// 単価表は ai-usage-aggregator の app/prices.py と同一に保つ。API は
+// カテゴリ別の金額を返さないため、カテゴリ別トークン数に単価を掛けて
+// 寄与額を算出し、合計が API の換算額と一致するよう比例配分する。
+export const PRICES = {
+  "claude-opus-5-5": [4.0, 20.0, 0.2, 5.0],
+  "claude-sonnet-5-5": [2.0, 10.0, 0.1, 2.5],
+  "claude-haiku-5-5": [0.1, 0.5, 0.01, 0.125],
+  "gpt-6.1-sol": [2.0, 10.0, 0.1, 2.5],
+  "gpt-6.2-sol": [2.0, 10.0, 0.1, 2.5],
+  "gpt-6-luna": [0.1, 0.5, 0.01, 0.125],
+};
+export const FALLBACK_MODEL = {
+  claude: "claude-sonnet-5-5",
+  gpt: "gpt-6.1-sol",
+  codex: "gpt-6.1-sol",
+};
+// カテゴリの並び・色はレポート全体で共通（凡例はページ先頭に一度だけ置く）
+export const CATS = [
+  ["cache_read", "キャッシュ読", "#9aa5b1"],
+  ["cache_write", "キャッシュ書", "#f59e0b"],
+  ["input", "入力", "#2563eb"],
+  ["output", "出力", "#dc2626"],
+];
+const CAT_KEY = {
+  cache_read: "cache_read_tokens",
+  cache_write: "cache_write_tokens",
+  input: "input_tokens",
+  output: "output_tokens",
+};
+const CAT_RATE_IDX = { input: 0, output: 1, cache_read: 2, cache_write: 3 };
+
+function rates(model) {
+  if (model in PRICES) return PRICES[model];
+  let best = null;
+  for (const key of Object.keys(PRICES)) {
+    if (model.startsWith(key) && (best === null || key.length > best.length)) {
+      best = key;
+    }
+  }
+  if (best !== null) return PRICES[best];
+  for (const [prefix, fb] of Object.entries(FALLBACK_MODEL)) {
+    if (model.startsWith(prefix)) return PRICES[fb];
+  }
+  return PRICES["claude-sonnet-5-5"];
+}
+
+function fmtEff(v) {
+  return v < 1 ? "$" + pyFixed(v, 3) : "$" + pyFixed(v, 2);
+}
+
+function fmtContrib(v) {
+  return v >= 0.01 ? "$" + pyFixed(v, 3) : "$" + pyFixed(v, 4);
+}
+
+export function unitPriceChart(window, colorOf) {
+  const items = [];
+  for (const m of window.by_model ?? []) {
+    const total = m.total_tokens;
+    if (total <= 0) continue;
+    const toks = {};
+    let anyTok = false;
+    for (const [cid] of CATS) {
+      toks[cid] = getD(m, CAT_KEY[cid], 0);
+      if (toks[cid]) anyTok = true;
+    }
+    if (!anyTok) continue;
+    const r = rates(m.model);
+    const raw = {};
+    let s = 0;
+    for (const [cid] of CATS) {
+      raw[cid] = (toks[cid] * r[CAT_RATE_IDX[cid]]) / 1e6;
+      s += raw[cid];
+    }
+    const scale = s > 0 ? m.api_equivalent_cost_usd / s : 0.0;
+    const contrib = {};
+    for (const [cid] of CATS) {
+      contrib[cid] = (raw[cid] * scale) / total * 1e6;
+    }
+    items.push({
+      name: displayName(m.model),
+      eff: (m.api_equivalent_cost_usd / total) * 1e6,
+      contrib,
+    });
+  }
+  if (!items.length) return "";
+  items.sort((a, b) => a.eff - b.eff);
+  const mx = Math.max(...items.map((i) => i.eff)) || 1;
+  const parts = [
+    '<div class="chart seg" data-key="unitprice">' +
+      '<span class="drag-handle">⠿</span>' +
+      '<div class="pie-title">モデル別単価（$/1M）</div>' +
+      "<div data-uprice>",
+  ];
+  for (const it of items) {
+    const w = (it.eff / mx) * 100;
+    const color = getD(colorOf, it.name, "#666");
+    const cls = w >= 40 ? "in" : "out";
+    const cmax = Math.max(...CATS.map(([cid]) => it.contrib[cid])) || 1;
+    const drows = [];
+    for (const [cid, , ccol] of CATS) {
+      const cw = (it.contrib[cid] / cmax) * 100;
+      const val = fmtContrib(it.contrib[cid]);
+      const lab =
+        cw >= 18
+          ? `<span class="up-dval in" style="left:6px">${val}</span>`
+          : `<span class="up-dval out" style="left:calc(${pyFixed(cw, 1)}% + 6px)">${val}</span>`;
+      drows.push(
+        `<div class="up-drow">` +
+          `<span class="up-chip" style="background:${ccol}"></span>` +
+          `<span class="up-track">` +
+          `<i style="width:${pyFixed(cw, 1)}%;background:${ccol}"></i>${lab}` +
+          `</span></div>`,
+      );
+    }
+    parts.push(
+      `<div class="up-item"><div class="row up-head"><span class="rbar">` +
+        `<span class="rtrack">` +
+        `<i style="width:${pyFixed(w, 1)}%;background:${color}"></i></span>` +
+        `<span class="rname ${cls}" style="left:${cls === "in" ? "6px" : pyFixed(w, 1) + "%"}">${it.name}</span>` +
+        `<span class="rvalue" style="left:${pyFixed(w, 1)}%">${fmtEff(it.eff)}</span>` +
+        `<span class="up-chev">›</span></span></div>` +
+        `<div class="up-detail">${drows.join("")}</div></div>`,
+    );
+  }
+  parts.push("</div></div>");
+  return parts.join("");
+}
+
 // 積み上げ面の帯は、大きな面同士の色差を抑えるため、棒・円の階調
 // パレットとは別に、明度を落とした深い色調のペアを使う（2026-11-26
 // ユーザ決定「案2」）。Claude は暖色系、Codex は寒色系。
@@ -675,7 +803,7 @@ function placeLabels(row, pct) {
   }
 }
 function relayoutBars() {
-  document.querySelectorAll('[data-bars] .row').forEach(function (r) {
+  document.querySelectorAll('[data-bars] .row, [data-uprice] .row').forEach(function (r) {
     var fill = r.querySelector('.rtrack i');
     var pct = parseFloat((fill.style.width || '0').replace('%', '')) || 0;
     placeLabels(r, pct);
@@ -725,14 +853,36 @@ document.querySelectorAll('[data-metric]').forEach(function (btn) {
     relayoutBars();
   });
 });
+document.querySelectorAll('.up-head').forEach(function (h) {
+  h.addEventListener('click', function () {
+    var item = h.closest('.up-item');
+    var wrap = h.closest('[data-uprice]');
+    var was = item.classList.contains('open');
+    wrap.querySelectorAll('.up-item').forEach(function (x) {
+      x.classList.remove('open');
+    });
+    if (!was) item.classList.add('open');
+  });
+});
 (function () {
   var ORDER_KEY = 'usage-report-chart-order';
   function items(panel) {
     return Array.prototype.slice.call(panel.querySelectorAll(':scope > [data-key]'));
   }
   function applyOrderTo(panel, order) {
+    var def = items(panel).map(function (el) { return el.getAttribute('data-key'); });
+    var merged = order.filter(function (k) { return def.indexOf(k) >= 0; });
+    def.forEach(function (k, i) {
+      if (merged.indexOf(k) >= 0) return;
+      var pos = 0;
+      for (var j = i - 1; j >= 0; j--) {
+        var p = merged.indexOf(def[j]);
+        if (p >= 0) { pos = p + 1; break; }
+      }
+      merged.splice(pos, 0, k);
+    });
     items(panel).sort(function (a, b) {
-      return order.indexOf(a.getAttribute('data-key')) - order.indexOf(b.getAttribute('data-key'));
+      return merged.indexOf(a.getAttribute('data-key')) - merged.indexOf(b.getAttribute('data-key'));
     }).forEach(function (el) { panel.appendChild(el); });
   }
   var saved = null;
@@ -879,6 +1029,8 @@ export function buildHtml(body, titleDate) {
     if (tc) parts.push(tc);
     const mc = modelChart(w, colorOf);
     if (mc) parts.push(mc);
+    const up = unitPriceChart(w, colorOf);
+    if (up) parts.push(up);
     const lc = lineChart(w);
     if (lc) parts.push(lc);
     parts.push(
@@ -925,6 +1077,21 @@ p{margin:4px 0 8px}
 .model-scroll button.active{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
 .seg{margin:8px 0}
 .pie-title{font-weight:bold;font-size:13px;margin-bottom:6px;padding-right:24px}
+.cat-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#444;margin:2px 0 0}
+.cat-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+.up-head{cursor:pointer}
+[data-uprice] .rtrack{right:84px}
+.up-chev{position:absolute;top:0;right:2px;height:16px;display:flex;align-items:center;color:#999;font-size:14px;transition:transform .15s}
+.up-item.open .up-chev{transform:rotate(90deg)}
+.up-detail{display:none;padding:2px 0 4px 10px}
+.up-item.open .up-detail{display:block}
+.up-drow{display:flex;align-items:center;gap:7px;margin:5px 0}
+.up-chip{width:10px;height:10px;border-radius:2px;flex:none}
+.up-track{flex:1;height:16px;background:#eee;border-radius:2px;position:relative;display:block}
+.up-track i{position:absolute;left:0;top:0;height:16px;border-radius:2px}
+.up-dval{position:absolute;top:50%;transform:translateY(-50%);font-size:11px;font-weight:600;white-space:nowrap}
+.up-dval.in{color:#fff}
+.up-dval.out{color:#1a1a1a}
 .lleg{display:flex;gap:14px;font-size:11px;margin:0 0 4px}
 .lleg-i{display:inline-flex;align-items:center;gap:5px}
 .lleg-s{display:inline-block;width:14px;height:3px;border-radius:2px}
@@ -946,6 +1113,8 @@ body{padding:0 8px}
 .rname{height:14px}
 .rvalue{height:14px;font-size:11px}
 .chart{padding:8px}
+[data-uprice] .rtrack{right:74px}
+.up-chev{height:14px}
 .tab-labels label{padding:5px 12px}
 .metric-btns button{padding:5px 12px}
 }
@@ -960,6 +1129,9 @@ body{background:#121212;color:#e8e8e8}
 .model-scroll button{background:#1e1e1e;border-color:#555;color:#e8e8e8}
 .model-scroll button.active{background:#fff;color:#000;border-color:#fff}
 .drag-slot{border-color:#444}
+.cat-legend{color:#bbb}
+.up-track{background:#333}
+.up-dval.out{color:#e8e8e8}
 .rname.out{color:#e8e8e8}
 .pie-pct{color:#aaa}
 }
@@ -967,6 +1139,7 @@ body{background:#121212;color:#e8e8e8}
 </head><body>
 <h1>AI利用量</h1>
 <p>金額は API 換算の参考値。</p>
+<div class="cat-legend">${CATS.map(([, n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join("")}</div>
 <div class="tabs">
 <input type="radio" name="period" id="tab-weekly" checked>
 <input type="radio" name="period" id="tab-monthly">
