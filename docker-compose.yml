@@ -37,6 +37,28 @@ services:
       - "8000"
     # ports は公開しない。外部公開は cloudflared 経由のみ。
 
+  # レポート描画専用 Web アプリ（report-web/）。データは持たず、
+  # リクエストのたびに app の API から取得して描画する。
+  report-web:
+    restart: always
+    build:
+      context: ./report-web
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      AGGREGATOR_BASE_URL: http://app:8000
+      # .env の APP_API_KEY をそのまま使う（compose の変数展開）
+      AGGREGATOR_API_KEY: "${APP_API_KEY:-}"
+      PORT: "8080"
+    expose:
+      - "8080"
+    # app と同様に ports は公開しない。公開は cloudflared 経由のみ。
+    depends_on:
+      - app
+
   cloudflared:
     restart: always
     image: cloudflare/cloudflared:latest
