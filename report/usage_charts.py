@@ -4,8 +4,10 @@
 出力:
 - usage_tables.md: 日次テーブル（Markdown、ベンダ別、モデル行は実測に
   現れたものだけ）
-- usage.html: 週次・月次の棒グラフ、日次推移の積み上げ面グラフ
-  （範囲内の累積、Claude / Codex / トータル）と利用割合の円グラフ
+- usage.html: 週次・月次のモデル別推移の折れ線グラフ（モデル切替、
+  前週／前月との比較）、モデル別棒グラフ、日次推移の積み上げ面グラフ
+  （範囲内の累積、Claude / Codex / トータル）と利用割合の円グラフ。
+  ブロックはドラッグで並び替えでき、順序は localStorage に保存される
 
 対象日（JST）:
 - 日次: 12:00 前は前日、12:00 以降は当日
@@ -120,15 +122,11 @@ def _window(report: dict, frm: str, to: str) -> dict:
         for g in report.get("groups", [])]}
 
 
-def _day_vendors(day: str) -> dict:
-    """1日分のモデル別実測をベンダ別に合算する（折れ線の系列用）。"""
-    out: dict = {}
-    for g in _fetch_report(day, day, "model").get("groups", []):
-        v = out.setdefault(group_of(g["group"]),
-                           {"total_tokens": 0, "api_equivalent_cost_usd": 0.0})
-        v["total_tokens"] += g["total_tokens"]
-        v["api_equivalent_cost_usd"] += g["api_equivalent_cost_usd"]
-    return out
+def _day_models(day: str) -> dict:
+    """1日分のモデル別実測 {model: {total_tokens, api_equivalent_cost_usd}}。"""
+    return {g["group"]: {"total_tokens": g["total_tokens"],
+                         "api_equivalent_cost_usd": g["api_equivalent_cost_usd"]}
+            for g in _fetch_report(day, day, "model").get("groups", [])}
 
 
 def fetch_all(daily_date: str, week: tuple, month: tuple) -> tuple[dict, dict]:
@@ -139,15 +137,26 @@ def fetch_all(daily_date: str, week: tuple, month: tuple) -> tuple[dict, dict]:
             "last_30d": _window(_fetch_report(mf, mt), mf, mt)}
     body["last_7d"]["by_day"] = _days(_fetch_report(wf, wt, "day"), wf, wt)
     body["last_30d"]["by_day"] = _days(_fetch_report(mf, mt, "day"), mf, mt)
-    # 折れ線のベンダ別系列: 月次ウィンドウの全日分（週次はその部分集合）
+    # モデル別日次系列: 月次ウィンドウ＋その前月（モデル別推移の前期間
+    # 比較用）の60日分。週次と前週はこの範囲に含まれる。日次推移の
+    # ベンダ別系列はここから合算する。
     from concurrent.futures import ThreadPoolExecutor
-    dates = [d["date"] for d in body["last_30d"]["by_day"]]
+    from datetime import date as _date
+    end = _date.fromisoformat(mt)
+    dates = [(end - timedelta(days=i)).isoformat() for i in range(59, -1, -1)]
     with ThreadPoolExecutor(max_workers=6) as ex:
-        vendors = dict(zip(dates, ex.map(_day_vendors, dates)))
+        per_day = dict(zip(dates, ex.map(_day_models, dates)))
+    body["by_day_models"] = per_day
     for w in ("last_7d", "last_30d"):
         for d in body[w]["by_day"]:
-            if d["date"] in vendors:
-                d["vendors"] = vendors[d["date"]]
+            vendors: dict = {}
+            for model, v in per_day.get(d["date"], {}).items():
+                agg = vendors.setdefault(group_of(model),
+                                         {"total_tokens": 0,
+                                          "api_equivalent_cost_usd": 0.0})
+                agg["total_tokens"] += v["total_tokens"]
+                agg["api_equivalent_cost_usd"] += v["api_equivalent_cost_usd"]
+            d["vendors"] = vendors
     return body, _fetch_report(daily_date, daily_date)
 
 
@@ -222,17 +231,32 @@ def assign_colors(body: dict) -> dict[str, str]:
     """モデル表示名 → 色。Claude は暖色系、Codex は寒色系で統一する。"""
     color_of: dict[str, str] = {}
     counters: dict[str, int] = {}
+
+    def add(raw: str):
+        name = display_name(raw)
+        if name in color_of:
+            return
+        fam = group_of(raw)
+        i = counters.get(fam, 0)
+        counters[fam] = i + 1
+        palette = FAMILY_COLORS[fam]
+        color_of[name] = palette[i % len(palette)]
+
     names = set()
     for key in ("last_7d", "last_30d"):
         for m in body[key].get("by_model", []):
             if m["total_tokens"] > 0:
                 names.add(m["model"])
     for raw in sorted(names):
-        fam = group_of(raw)
-        i = counters.get(fam, 0)
-        counters[fam] = i + 1
-        palette = FAMILY_COLORS[fam]
-        color_of[display_name(raw)] = palette[i % len(palette)]
+        add(raw)
+    # 前期間にだけ現れるモデルは、既存の割当をずらさないよう後から足す
+    extra = set()
+    for models in (body.get("by_day_models") or {}).values():
+        for raw, v in models.items():
+            if v["total_tokens"] > 0:
+                extra.add(raw)
+    for raw in sorted(extra):
+        add(raw)
     return color_of
 
 
@@ -285,7 +309,8 @@ def model_chart(window: dict, color_of: dict) -> str:
                         f'{_bar_rows(ms, vkey, color_of) if ms else ""}</div>')
     if not has_any:
         return ""
-    return (f'<div class="chart seg"><div class="pie-title">モデル別'
+    return (f'<div class="chart seg" data-key="models"><span class="drag-handle">⠿</span>'
+            f'<div class="pie-title">モデル別'
             f'<span data-total="tokens">利用量</span>'
             f'<span data-total="cost" hidden>金額</span></div>'
             f'{"".join(variants)}</div>')
@@ -438,10 +463,161 @@ def line_chart(window: dict) -> str:
             f'<line x1="{x0}" y1="{y_base}" x2="{px1}" y2="{y_base}" stroke="currentColor" stroke-opacity="0.3"/>'
             f'<text x="{x0}" y="11" font-size="10" fill="currentColor">{fmt(maxv)}</text>'
             f'{shapes}{xlabels}</svg></div>')
-    return (f'<div class="chart seg"><div class="pie-title">日次推移'
+    return (f'<div class="chart seg" data-key="daily"><span class="drag-handle">⠿</span>'
+            f'<div class="pie-title">日次推移'
             f'（<span data-total="tokens">利用量</span>'
             f'<span data-total="cost" hidden>金額</span>）</div>'
             f'{"".join(blocks)}</div>')
+
+
+def _nice_max(v: float) -> float:
+    if v <= 0:
+        return 1.0
+    p = 10 ** math.floor(math.log10(v))
+    n = v / p
+    s = 1 if n <= 1 else 2 if n <= 2 else 2.5 if n <= 2.5 else 5 if n <= 5 else 10
+    return s * p
+
+
+def _fmt_axis(v: float, vkey: str) -> str:
+    if vkey == "api_equivalent_cost_usd":
+        return f"${v:,.0f}"
+    if v >= 1e9:
+        return f"{v / 1e9:.1f}".rstrip("0").rstrip(".") + "B"
+    if v >= 1e6:
+        return f"{v / 1e6:.0f}M"
+    if v >= 1e3:
+        return f"{v / 1e3:.0f}K"
+    return f"{v:.0f}"
+
+
+def trend_series(body: dict) -> list[dict]:
+    """モデル別推移の系列一覧（全パネル共通の選択肢）。
+
+    先頭にトータル（全体、続いてベンダ別）、その後に個別モデルを
+    Claude → Codex → Other の順（グループ内は60日間の利用量降順）に
+    並べる。トータルの色は積み上げ面の帯色、モデルは棒・円と同じ割当。
+    """
+    per_day = body.get("by_day_models") or {}
+    if not per_day:
+        return []
+    present = {raw for models in per_day.values() for raw, v in models.items()
+               if v["total_tokens"] > 0}
+    if not present:
+        return []
+    series = [{"id": "__all__", "name": "トータル", "color": BAND_COLORS["Other"]}]
+    for fam in GROUPS:
+        if any(group_of(r) == fam for r in present):
+            series.append({"id": f"__{fam.lower()}__", "name": f"{fam} トータル",
+                           "color": BAND_COLORS[fam]})
+    tot60: dict[str, int] = {}
+    for models in per_day.values():
+        for raw, v in models.items():
+            tot60[raw] = tot60.get(raw, 0) + v["total_tokens"]
+    color_of = assign_colors(body)
+    for group in GROUPS:
+        ms = sorted((r for r in present if group_of(r) == group),
+                    key=lambda r: -tot60.get(r, 0))
+        for raw in ms:
+            series.append({"id": raw, "name": display_name(raw),
+                           "color": color_of.get(display_name(raw), "#666")})
+    return series
+
+
+def _trend_values(per_day: dict, dates: list, sel_id: str, vkey: str) -> list:
+    out = []
+    for d in dates:
+        models = per_day.get(d, {})
+        if sel_id == "__all__":
+            out.append(sum(v[vkey] for v in models.values()))
+        elif sel_id.startswith("__"):
+            fam = sel_id.strip("_").capitalize()
+            out.append(sum(v[vkey] for m, v in models.items()
+                           if group_of(m) == fam))
+        else:
+            v = models.get(sel_id)
+            out.append(v[vkey] if v else 0)
+    return out
+
+
+def trend_chart(body: dict, window: dict, series: list[dict]) -> str:
+    """モデル別推移の折れ線グラフ（前週／前月との比較）。
+
+    ブロック内のチップ（横スクロール）で系列を切り替える。実線が
+    当期間、破線が前期間（同じ日数だけ前）で、凡例は置かない。
+    系列×指標の SVG を全て描画しておき、表示切替は JS が行う
+    （data-tsvg）。前期間に実測が無い系列は破線を描かない。
+    """
+    per_day = body.get("by_day_models") or {}
+    cur_dates = [d["date"] for d in window.get("by_day") or []]
+    if not per_day or not series or not cur_dates:
+        return ""
+    from datetime import date as _date
+    n = len(cur_dates)
+    start = _date.fromisoformat(cur_dates[0])
+    prev_dates = [(start - timedelta(days=n - i)).isoformat() for i in range(n)]
+    W, H, L, R, T, B = 620.0, 232.0, 52.0, 10.0, 8.0, 24.0
+    iw, ih = W - L - R, H - T - B
+
+    def svg(sel: dict, vkey: str) -> str:
+        cur = _trend_values(per_day, cur_dates, sel["id"], vkey)
+        prev = _trend_values(per_day, prev_dates, sel["id"], vkey)
+        prev_has = any(v > 0 for v in prev)
+        vmax = _nice_max(max(cur + (prev if prev_has else [])) or 0)
+
+        def X(i: int) -> float:
+            return L + (iw / 2 if n == 1 else i * iw / (n - 1))
+
+        def Y(v: float) -> float:
+            return T + ih - (v / vmax) * ih
+
+        def path(vals: list) -> str:
+            return "M " + " L ".join(f"{X(i):.1f},{Y(v):.1f}"
+                                     for i, v in enumerate(vals))
+
+        parts = [f'<svg viewBox="0 0 {W:.0f} {H:.0f}" role="img" '
+                 f'aria-label="モデル別推移" style="width:100%;height:auto;display:block">']
+        for s in range(5):
+            v = vmax * s / 4
+            y = Y(v)
+            parts.append(f'<line x1="{L}" y1="{y:.1f}" x2="{W - R}" y2="{y:.1f}" '
+                         f'stroke="currentColor" stroke-opacity="0.12"/>')
+            parts.append(f'<text x="{L - 6}" y="{y + 3:.1f}" font-size="10" '
+                         f'fill="currentColor" text-anchor="end">{_fmt_axis(v, vkey)}</text>')
+        parts.append(f'<line x1="{L}" y1="{T + ih}" x2="{W - R}" y2="{T + ih}" '
+                     f'stroke="currentColor" stroke-opacity="0.3"/>')
+        step = 1 if n <= 7 else 5
+        for i, d in enumerate(cur_dates):
+            if i % step == 0 or i == n - 1:
+                parts.append(f'<text x="{X(i):.1f}" y="{H - 8}" font-size="10" '
+                             f'fill="currentColor" text-anchor="middle">{d[5:]}</text>')
+        if prev_has:
+            parts.append(f'<path d="{path(prev)}" fill="none" stroke="{sel["color"]}" '
+                         f'stroke-width="2" stroke-dasharray="5 4" opacity="0.55"/>')
+        parts.append(f'<path d="{path(cur)}" fill="none" stroke="{sel["color"]}" '
+                     f'stroke-width="2.5"/>')
+        parts.append(f'<circle cx="{X(n - 1):.1f}" cy="{Y(cur[-1]):.1f}" r="3.5" '
+                     f'fill="{sel["color"]}"/>')
+        parts.append("</svg>")
+        return "".join(parts)
+
+    chips = "".join(
+        f'<button type="button" data-tchip="{s["id"]}"'
+        f'{" class=\"active\"" if s["id"] == "__all__" else ""}>'
+        f'<span class="dot" style="background:{s["color"]}"></span>{s["name"]}</button>'
+        for s in series)
+    variants = []
+    for s in series:
+        for key, vkey in (("tokens", "total_tokens"),
+                          ("cost", "api_equivalent_cost_usd")):
+            hidden = "" if (s["id"] == "__all__" and key == "tokens") else " hidden"
+            variants.append(f'<div data-tsvg="{s["id"]}:{key}"{hidden}>'
+                            f'{svg(s, vkey)}</div>')
+    return (f'<div class="chart seg" data-key="trend"><span class="drag-handle">⠿</span>'
+            f'<div class="pie-title">モデル別推移'
+            f'（<span data-total="tokens">利用量</span>'
+            f'<span data-total="cost" hidden>金額</span>）</div>'
+            f'<div class="model-scroll">{chips}</div>{"".join(variants)}</div>')
 
 
 SORT_SCRIPT = """<script>
@@ -474,9 +650,26 @@ window.addEventListener('resize', relayoutBars);
 document.querySelectorAll('input[name="period"]').forEach(function (inp) {
   inp.addEventListener('change', relayoutBars);
 });
+var trendSel = '__all__';
+var curMetric = 'tokens';
+function showTrend() {
+  document.querySelectorAll('[data-tsvg]').forEach(function (el) {
+    el.hidden = el.getAttribute('data-tsvg') !== trendSel + ':' + curMetric;
+  });
+  document.querySelectorAll('[data-tchip]').forEach(function (b) {
+    b.classList.toggle('active', b.getAttribute('data-tchip') === trendSel);
+  });
+}
+document.querySelectorAll('[data-tchip]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    trendSel = b.getAttribute('data-tchip');
+    showTrend();
+  });
+});
 document.querySelectorAll('[data-metric]').forEach(function (btn) {
   btn.addEventListener('click', function () {
     var key = btn.getAttribute('data-metric');
+    curMetric = key;
     document.querySelectorAll('[data-metric]').forEach(function (b) {
       b.classList.toggle('active', b === btn);
     });
@@ -492,9 +685,74 @@ document.querySelectorAll('[data-metric]').forEach(function (btn) {
     document.querySelectorAll('[data-bars]').forEach(function (p) {
       p.hidden = p.getAttribute('data-bars') !== key;
     });
+    showTrend();
     relayoutBars();
   });
 });
+(function () {
+  var ORDER_KEY = 'usage-report-chart-order';
+  function items(panel) {
+    return Array.prototype.slice.call(panel.querySelectorAll(':scope > [data-key]'));
+  }
+  function applyOrderTo(panel, order) {
+    items(panel).sort(function (a, b) {
+      return order.indexOf(a.getAttribute('data-key')) - order.indexOf(b.getAttribute('data-key'));
+    }).forEach(function (el) { panel.appendChild(el); });
+  }
+  var saved = null;
+  try { saved = JSON.parse(localStorage.getItem(ORDER_KEY)); } catch (e) {}
+  if (Array.isArray(saved)) {
+    document.querySelectorAll('.panel').forEach(function (p) { applyOrderTo(p, saved); });
+  }
+  var drag = null;
+  document.querySelectorAll('.drag-handle').forEach(function (h) {
+    h.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      var item = h.closest('[data-key]');
+      var panel = item.parentElement;
+      var rect = item.getBoundingClientRect();
+      var slot = document.createElement('div');
+      slot.className = 'drag-slot seg';
+      slot.style.height = rect.height + 'px';
+      panel.insertBefore(slot, item);
+      item.classList.add('drag-float');
+      item.style.width = rect.width + 'px';
+      item.style.left = rect.left + 'px';
+      item.style.top = rect.top + 'px';
+      drag = { item: item, panel: panel, slot: slot, offsetY: e.clientY - rect.top };
+    });
+  });
+  document.addEventListener('pointermove', function (e) {
+    if (!drag) return;
+    e.preventDefault();
+    drag.item.style.top = (e.clientY - drag.offsetY) + 'px';
+    var sibs = items(drag.panel).filter(function (el) {
+      return !el.classList.contains('drag-float');
+    });
+    var next = null;
+    for (var i = 0; i < sibs.length; i++) {
+      var r = sibs[i].getBoundingClientRect();
+      if (e.clientY < r.top + r.height / 2) { next = sibs[i]; break; }
+    }
+    drag.panel.insertBefore(drag.slot, next);
+  }, { passive: false });
+  function finish() {
+    if (!drag) return;
+    var d = drag;
+    drag = null;
+    d.panel.insertBefore(d.item, d.slot);
+    d.slot.remove();
+    d.item.classList.remove('drag-float');
+    d.item.style.width = d.item.style.left = d.item.style.top = '';
+    var order = items(d.panel).map(function (el) { return el.getAttribute('data-key'); });
+    try { localStorage.setItem(ORDER_KEY, JSON.stringify(order)); } catch (e) {}
+    document.querySelectorAll('.panel').forEach(function (p) {
+      if (p !== d.panel) applyOrderTo(p, order);
+    });
+  }
+  document.addEventListener('pointerup', finish);
+  document.addEventListener('pointercancel', finish);
+})();
 </script>"""
 
 
@@ -554,21 +812,26 @@ def pie_chart(window: dict, color_of: dict, value_key: str = "total_tokens") -> 
 
 def build_html(body: dict, today: datetime) -> str:
     color_of = assign_colors(body)
+    series = trend_series(body)
     panels = []
     for key, period_label, tab_id in (("last_7d", "週次", "weekly"),
                                       ("last_30d", "月次", "monthly")):
         w = body[key]
         parts = [f"<h2>{period_label}: {w['from']}〜{w['to']}</h2>"]
-        lc = line_chart(w)
-        if lc:
-            parts.append(lc)
+        tc = trend_chart(body, w, series)
+        if tc:
+            parts.append(tc)
         mc = model_chart(w, color_of)
         if mc:
             parts.append(mc)
-        parts.append(f'<div class="chart seg" data-pie="tokens"><div class="pie-title">利用割合（利用量）</div>'
-                     f'{pie_chart(w, color_of, "total_tokens")}</div>')
-        parts.append(f'<div class="chart seg" data-pie="cost" hidden><div class="pie-title">利用割合（金額）</div>'
-                     f'{pie_chart(w, color_of, "api_equivalent_cost_usd")}</div>')
+        lc = line_chart(w)
+        if lc:
+            parts.append(lc)
+        parts.append(f'<div data-key="share" class="pie-group"><span class="drag-handle">⠿</span>'
+                     f'<div class="chart seg" data-pie="tokens"><div class="pie-title">利用割合（利用量）</div>'
+                     f'{pie_chart(w, color_of, "total_tokens")}</div>'
+                     f'<div class="chart seg" data-pie="cost" hidden><div class="pie-title">利用割合（金額）</div>'
+                     f'{pie_chart(w, color_of, "api_equivalent_cost_usd")}</div></div>')
         panels.append(f'<div class="panel panel-{tab_id}">{"".join(parts)}</div>')
 
     return f"""<!DOCTYPE html>
@@ -592,9 +855,18 @@ p{{margin:4px 0 8px}}
 #tab-monthly:checked ~ .panel-monthly{{display:block}}
 #tab-weekly:checked ~ .controls label[for='tab-weekly'],
 #tab-monthly:checked ~ .controls label[for='tab-monthly']{{background:#1a1a1a;color:#fff;border-color:#1a1a1a}}
-.chart{{border:1px solid #ddd;border-radius:8px;padding:10px 12px;background:#fff}}
+.chart{{border:1px solid #ddd;border-radius:8px;padding:10px 12px;background:#fff;position:relative}}
+.pie-group{{position:relative}}
+.drag-handle{{position:absolute;top:2px;right:4px;color:#aaa;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;font-size:16px;line-height:1;padding:10px;z-index:2}}
+.drag-slot{{border:1px dashed #bbb;border-radius:8px}}
+.drag-float{{position:fixed;z-index:50;margin:0;opacity:.92;box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none}}
+.model-scroll{{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none}}
+.model-scroll::-webkit-scrollbar{{display:none}}
+.model-scroll button{{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;padding:5px 12px;border:1px solid #ccc;border-radius:999px;background:#fff;cursor:pointer;font-size:12px;color:#1a1a1a}}
+.model-scroll button .dot{{width:9px;height:9px;border-radius:50%}}
+.model-scroll button.active{{background:#1a1a1a;color:#fff;border-color:#1a1a1a}}
 .seg{{margin:8px 0}}
-.pie-title{{font-weight:bold;font-size:13px;margin-bottom:6px}}
+.pie-title{{font-weight:bold;font-size:13px;margin-bottom:6px;padding-right:24px}}
 .lleg{{display:flex;gap:14px;font-size:11px;margin:0 0 4px}}
 .lleg-i{{display:inline-flex;align-items:center;gap:5px}}
 .lleg-s{{display:inline-block;width:14px;height:3px;border-radius:2px}}
@@ -627,6 +899,9 @@ body{{background:#121212;color:#e8e8e8}}
 #tab-monthly:checked ~ .controls label[for='tab-monthly']{{background:#fff;color:#000;border-color:#fff}}
 .metric-btns button{{background:#1e1e1e;border-color:#555;color:#e8e8e8}}
 .metric-btns button.active{{background:#fff;color:#000;border-color:#fff}}
+.model-scroll button{{background:#1e1e1e;border-color:#555;color:#e8e8e8}}
+.model-scroll button.active{{background:#fff;color:#000;border-color:#fff}}
+.drag-slot{{border-color:#444}}
 .rname.out{{color:#e8e8e8}}
 }}
 </style>
