@@ -333,7 +333,8 @@ PRICES = {
 }
 FALLBACK_MODEL = {"claude": "claude-sonnet-5-5", "gpt": "gpt-6.1-sol",
                   "codex": "gpt-6.1-sol"}
-# カテゴリの並び・色はレポート全体で共通（凡例はページ先頭に一度だけ置く）
+# カテゴリの並び・色はレポート全体で共通（凡例は単価グラフブロックの
+# 最上部に一度だけ置く）
 CATS = (("cache_read", "キャッシュ読", "#9aa5b1"),
         ("cache_write", "キャッシュ書", "#f59e0b"),
         ("input", "入力", "#2563eb"),
@@ -395,8 +396,11 @@ def unit_price_chart(window: dict, color_of: dict) -> str:
         return ""
     items.sort(key=lambda x: x["eff"])
     mx = max(i["eff"] for i in items) or 1
+    legend = "".join(f'<span><i style="background:{c}"></i>{n}</span>'
+                     for _i, n, c in CATS)
     parts = ['<div class="chart seg" data-key="unitprice">'
              '<span class="drag-handle">⠿</span>'
+             f'<div class="cat-legend">{legend}</div>'
              '<div class="pie-title">モデル別単価（$/1M）</div>'
              '<div data-uprice>']
     for it in items:
@@ -1016,7 +1020,7 @@ p{{margin:4px 0 8px}}
 .model-scroll button.active{{background:#1a1a1a;color:#fff;border-color:#1a1a1a}}
 .seg{{margin:8px 0}}
 .pie-title{{font-weight:bold;font-size:13px;margin-bottom:6px;padding-right:24px}}
-.cat-legend{{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#444;margin:2px 0 0}}
+.cat-legend{{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#444;margin:0 0 6px;padding-right:24px}}
 .cat-legend i{{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}}
 .up-head{{cursor:pointer}}
 [data-uprice] .rtrack{{right:84px}}
@@ -1078,7 +1082,6 @@ body{{background:#121212;color:#e8e8e8}}
 </head><body>
 <h1>AI利用量</h1>
 <p>金額は API 換算の参考値。</p>
-<div class="cat-legend">{''.join(f'<span><i style="background:{c}"></i>{n}</span>' for _i, n, c in CATS)}</div>
 <div class="tabs">
 <input type="radio" name="period" id="tab-weekly" checked>
 <input type="radio" name="period" id="tab-monthly">
