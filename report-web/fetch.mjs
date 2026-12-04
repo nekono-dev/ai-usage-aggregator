@@ -98,12 +98,20 @@ export async function fetchLive(baseUrl, apiKey, now = new Date()) {
             total_tokens: 0,
             api_equivalent_cost_usd: 0.0,
             records: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
           };
           modelAgg.set(g.model, agg);
         }
         agg.total_tokens += g.total_tokens;
         agg.api_equivalent_cost_usd += g.api_equivalent_cost_usd;
         agg.records += g.records;
+        agg.input_tokens += g.input_tokens ?? 0;
+        agg.output_tokens += g.output_tokens ?? 0;
+        agg.cache_read_tokens += g.cache_read_tokens ?? 0;
+        agg.cache_write_tokens += g.cache_write_tokens ?? 0;
       }
     }
     const byModel = [...modelAgg.values()].sort((a, b) =>
