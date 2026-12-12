@@ -10,7 +10,7 @@ Work in a dedicated workspace under `.worktree/`, and merge it in with `finish` 
 A workspace (worktree) is a separate working folder, prepared per branch, alongside the original folder.
 
 1. **Start**: `node .branch-manage-workflow/bmw.mjs start <name>`
-   - `<name>` is treated as `feature/<name>` (the `default` in the config). Pass the full name for other kinds (e.g. `start release/<name>`).
+   - `<name>` is treated as `feature/<name>` (the `default` in the config).
    - If the branch already exists on the remote, it is fetched and work resumes. Otherwise a new branch is cut from the latest of its parent branch (the one it is cut from).
    - The workspace is created at `.worktree/feature-<name>`.
 2. **Work**: commit as often as you like inside the workspace. The tool does not touch the remote in the meantime.
@@ -27,10 +27,7 @@ To pause work, run `git push -u origin <branch>` inside the workspace. To resume
 | Branch | Direct changes | Parent (cut from / PR target) | PR on `finish` |
 |---|---|---|---|
 | `main` | Not allowed | - | - |
-| `develop` | Not allowed | `main` | - |
-| `feature/*` (default for `start`) | Allowed | `develop` | Always |
-| `release/*` | Allowed | `develop` (PR targets: `main`, `develop`) | Always |
-| `hotfix/*` | Allowed | `main` (PR targets: `main`, `develop`) | Always |
+| `feature/*` (default for `start`) | Allowed | `main` | Always |
 
 Each line is a branch, each dot is a commit, and a merge is a merge by PR (pattern branches are examples).
 
@@ -39,36 +36,12 @@ Each line is a branch, each dot is a commit, and a merge is a merge by PR (patte
 gitGraph
   commit
   checkout "main"
-  branch "develop"
-  checkout "develop"
-  commit
-  checkout "develop"
   branch "feature/example"
   checkout "feature/example"
   commit
   commit
-  checkout "develop"
+  checkout "main"
   merge "feature/example" tag: "PR"
-  checkout "develop"
-  commit
-  branch "release/example"
-  checkout "release/example"
-  commit
-  commit
-  checkout "main"
-  merge "release/example" tag: "PR"
-  checkout "develop"
-  merge "release/example" tag: "PR"
-  checkout "main"
-  commit
-  branch "hotfix/example"
-  checkout "hotfix/example"
-  commit
-  commit
-  checkout "main"
-  merge "hotfix/example" tag: "PR"
-  checkout "develop"
-  merge "hotfix/example" tag: "PR"
 ```
 
 ## Rules
@@ -77,25 +50,6 @@ gitGraph
 - A branch with a fixed name pattern (e.g. `feature/*`) can only be cut from its designated parent. A direct-commit branch (one that creates no PR) cannot be cut from another direct-commit branch.
 - Work branches may be merged into each other freely.
 - These rules are enforced by the agent hook. Operations that violate them are rejected before they run.
-
-## Branches with other or multiple PR targets
-
-`finish` creates one PR per target. Review and merge all of them. No PR is created for a target that already has all the commits.
-
-- `release/*`: cut from `develop`, PR targets `main`, `develop`
-- `hotfix/*`: cut from `main`, PR targets `main`, `develop`
-
-## Merging the parent into a branch
-
-This applies to branches that have `protected` (direct changes are forbidden) and `parent` set in the config. In the table above, these are the rows where "Direct changes" is "Not allowed" and "Parent" has a value. In this repository: `develop` (parent: `main`).
-
-To merge the parent into such a branch, do not create a work branch. On that branch itself:
-
-1. `git merge <parent>`
-2. If there are conflicts, resolve them by hand and run `git commit`
-3. `git push`
-
-The hook allows only this operation (and only when the change consists of nothing but merging the parent).
 
 ## Catching up with the remote
 

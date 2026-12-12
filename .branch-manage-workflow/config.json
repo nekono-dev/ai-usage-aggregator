@@ -4,27 +4,8 @@
     "main": {
       "protected": true
     },
-    "develop": {
-      "parent": "main",
-      "protected": true,
-      "pr": "none"
-    },
     "feature/*": {
-      "parent": "develop"
-    },
-    "release/*": {
-      "parent": "develop",
-      "target": [
-        "main",
-        "develop"
-      ]
-    },
-    "hotfix/*": {
-      "parent": "main",
-      "target": [
-        "main",
-        "develop"
-      ]
+      "parent": "main"
     }
   }
 }

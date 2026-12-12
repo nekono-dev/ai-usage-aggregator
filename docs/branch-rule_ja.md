@@ -10,7 +10,7 @@
 作業場所（worktree）とは、元のフォルダとは別に、ブランチごとに用意する作業用のフォルダです。
 
 1. **始める**: `node .branch-manage-workflow/bmw.mjs start <名前>`
-   - `<名前>` は `feature/<名前>` として扱います（設定の `default`）。別の種類は完全名で指定します（例: `start release/<名前>`）。
+   - `<名前>` は `feature/<名前>` として扱います（設定の `default`）。
    - リモートに同名のブランチがあれば、それを取得して作業を再開します。なければ、親ブランチ（切り出し元）の最新から新しく切ります。
    - 作業場所は `.worktree/feature-<名前>` に作られます。
 2. **作業する**: 作業場所の中で、好きなだけコミットします。この間は、ツールがリモートに触れることはありません。
@@ -27,10 +27,7 @@
 | ブランチ | 直接変更 | 切り出し元（親）・PR の宛先 | `finish` での PR |
 |---|---|---|---|
 | `main` | 不可 | - | - |
-| `develop` | 不可 | `main` | - |
-| `feature/*`（`start` の既定） | 可 | `develop` | 必ず作る |
-| `release/*` | 可 | `develop`（PR の宛先: `main`、`develop`） | 必ず作る |
-| `hotfix/*` | 可 | `main`（PR の宛先: `main`、`develop`） | 必ず作る |
+| `feature/*`（`start` の既定） | 可 | `main` | 必ず作る |
 
 各線がブランチ、丸がコミット、合流が PR によるマージです（パターンのブランチは例）。
 
@@ -39,36 +36,12 @@
 gitGraph
   commit
   checkout "main"
-  branch "develop"
-  checkout "develop"
-  commit
-  checkout "develop"
   branch "feature/example"
   checkout "feature/example"
   commit
   commit
-  checkout "develop"
+  checkout "main"
   merge "feature/example" tag: "PR"
-  checkout "develop"
-  commit
-  branch "release/example"
-  checkout "release/example"
-  commit
-  commit
-  checkout "main"
-  merge "release/example" tag: "PR"
-  checkout "develop"
-  merge "release/example" tag: "PR"
-  checkout "main"
-  commit
-  branch "hotfix/example"
-  checkout "hotfix/example"
-  commit
-  commit
-  checkout "main"
-  merge "hotfix/example" tag: "PR"
-  checkout "develop"
-  merge "hotfix/example" tag: "PR"
 ```
 
 ## ルール
@@ -77,25 +50,6 @@ gitGraph
 - 名前の決まったパターン（たとえば `feature/*`）のブランチは、決まった親からだけ切れます。直接コミットする枝（PR を作らないもの）を、別の直接コミットする枝から切ることはできません。
 - 作業ブランチ同士の結合は自由です。
 - これらはエージェントのフックで強制されます。違反する操作は、実行前に拒否されます。
-
-## PR の宛先が切り出し元と異なる、または複数あるブランチ
-
-`finish` は宛先ごとに PR を1つ作ります。すべての PR を確認してマージしてください。宛先に無いコミットが無い場合、その宛先の PR は作りません。
-
-- `release/*`: `develop` から切り、PR の宛先は `main`、`develop`
-- `hotfix/*`: `main` から切り、PR の宛先は `main`、`develop`
-
-## 親の変更を取り込む
-
-設定で `protected`（直接変更を禁止する）が付き、かつ `parent`（親）を持つブランチが対象です。上の表では、「直接変更」が不可で、「切り出し元（親）」に値がある行にあたります。このリポジトリでは `develop`（親: `main`） です。
-
-親の変更を取り込むときは、作業ブランチを作らず、そのブランチの上で次の順に操作します。
-
-1. `git merge <親>`
-2. 競合があれば手作業で解消して `git commit`
-3. `git push`
-
-この操作だけは、フックが許可します（親の取り込みだけを含む場合に限ります）。
 
 ## リモートへの追従
 
