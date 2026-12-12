@@ -118,7 +118,11 @@ def _window(report: dict, frm: str, to: str) -> dict:
     return {"from": frm, "to": to, "by_model": [
         {"model": g["group"], "total_tokens": g["total_tokens"],
          "api_equivalent_cost_usd": g["api_equivalent_cost_usd"],
-         "records": g.get("records", 0)}
+         "records": g.get("records", 0),
+         "input_tokens": g.get("input_tokens", 0),
+         "output_tokens": g.get("output_tokens", 0),
+         "cache_read_tokens": g.get("cache_read_tokens", 0),
+         "cache_write_tokens": g.get("cache_write_tokens", 0)}
         for g in report.get("groups", [])]}
 
 
@@ -314,6 +318,124 @@ def model_chart(window: dict, color_of: dict) -> str:
             f'<span data-total="tokens">利用量</span>'
             f'<span data-total="cost" hidden>金額</span></div>'
             f'{"".join(variants)}</div>')
+
+
+# 単価表は ai-usage-aggregator の app/prices.py と同一に保つ。API は
+# カテゴリ別の金額を返さないため、カテゴリ別トークン数に単価を掛けて
+# 寄与額を算出し、合計が API の換算額と一致するよう比例配分する。
+PRICES = {
+    "claude-opus-5-5": (4.00, 20.00, 0.20, 5.00),
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10, 2.50),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01, 0.125),
+    "gpt-6.1-sol": (2.00, 10.00, 0.10, 2.50),
+    "gpt-6.2-sol": (2.00, 10.00, 0.10, 2.50),
+    "gpt-6-luna": (0.10, 0.50, 0.01, 0.125),
+}
+FALLBACK_MODEL = {"claude": "claude-sonnet-5-5", "gpt": "gpt-6.1-sol",
+                  "codex": "gpt-6.1-sol"}
+# カテゴリの並び・色はレポート全体で共通（凡例は単価グラフブロックの
+# 題目の直下に一度だけ置く）
+CATS = (("cache_read", "キャッシュ読", "#9aa5b1"),
+        ("cache_write", "キャッシュ書", "#f59e0b"),
+        ("input", "入力", "#2563eb"),
+        ("output", "出力", "#dc2626"))
+_CAT_KEY = {"cache_read": "cache_read_tokens",
+            "cache_write": "cache_write_tokens",
+            "input": "input_tokens", "output": "output_tokens"}
+_CAT_RATE_IDX = {"input": 0, "output": 1, "cache_read": 2, "cache_write": 3}
+
+
+def _rates(model: str) -> tuple:
+    """app/prices.py の lookup_with_source と同じ解決（完全一致→最長前方
+    一致→ファミリー代替）。"""
+    if model in PRICES:
+        return PRICES[model]
+    best = None
+    for key in PRICES:
+        if model.startswith(key) and (best is None or len(key) > len(best)):
+            best = key
+    if best is not None:
+        return PRICES[best]
+    for prefix, fb in FALLBACK_MODEL.items():
+        if model.startswith(prefix):
+            return PRICES[fb]
+    return PRICES["claude-sonnet-5-5"]
+
+
+def _fmt_eff(v: float) -> str:
+    return f"${v:.3f}" if v < 1 else f"${v:.2f}"
+
+
+def _fmt_contrib(v: float) -> str:
+    return f"${v:.3f}" if v >= 0.01 else f"${v:.4f}"
+
+
+def unit_price_chart(window: dict, color_of: dict) -> str:
+    """モデル別単価グラフ。実効単価（$/1Mトークン）の安い順に並べ、
+    行を開くとカテゴリ別の単価寄与が見える二段構え。単価は金額ベース
+    固定で、利用量／金額の指標切替の対象外。"""
+    items = []
+    for m in window.get("by_model", []):
+        total = m["total_tokens"]
+        if total <= 0:
+            continue
+        toks = {cid: m.get(_CAT_KEY[cid], 0) for cid, _n, _c in CATS}
+        if not any(toks.values()):
+            continue
+        r = _rates(m["model"])
+        raw = {cid: toks[cid] * r[_CAT_RATE_IDX[cid]] / 1e6
+               for cid, _n, _c in CATS}
+        s = sum(raw.values())
+        scale = m["api_equivalent_cost_usd"] / s if s > 0 else 0.0
+        contrib = {cid: raw[cid] * scale / total * 1e6
+                   for cid, _n, _c in CATS}
+        items.append({"name": display_name(m["model"]),
+                      "eff": m["api_equivalent_cost_usd"] / total * 1e6,
+                      "contrib": contrib})
+    if not items:
+        return ""
+    items.sort(key=lambda x: x["eff"])
+    mx = max(i["eff"] for i in items) or 1
+    legend = "".join(f'<span><i style="background:{c}"></i>{n}</span>'
+                     for _i, n, c in CATS)
+    parts = ['<div class="chart seg" data-key="unitprice">'
+             '<span class="drag-handle">⠿</span>'
+             '<div class="pie-title">モデル別単価（$/1M）</div>'
+             f'<div class="cat-legend">{legend}</div>'
+             '<div data-uprice>']
+    for it in items:
+        w = it["eff"] / mx * 100
+        color = color_of.get(it["name"], "#666")
+        cls = "in" if w >= 40 else "out"
+        cmax = max(it["contrib"].values()) or 1
+        drows = []
+        for cid, _n, ccol in CATS:
+            cw = it["contrib"][cid] / cmax * 100
+            val = _fmt_contrib(it["contrib"][cid])
+            if cw >= 18:
+                lab = f'<span class="up-dval in" style="left:6px">{val}</span>'
+            else:
+                lab = (f'<span class="up-dval out" '
+                       f'style="left:calc({cw:.1f}% + 6px)">{val}</span>')
+            drows.append(
+                f'<div class="up-drow">'
+                f'<span class="up-chip" style="background:{ccol}"></span>'
+                f'<span class="up-track">'
+                f'<i style="width:{cw:.1f}%;background:{ccol}"></i>{lab}'
+                f'</span></div>')
+        parts.append(
+            f'<div class="up-item"><div class="row up-head"><span class="rbar">'
+            f'<span class="rtrack">'
+            f'<i style="width:{w:.1f}%;background:{color}"></i></span>'
+            f'<span class="rname {cls}" '
+            f'style="left:{"6px" if cls == "in" else f"{w:.1f}%"}">'
+            f'{it["name"]}</span>'
+            f'<span class="rvalue" style="left:{w:.1f}%">'
+            f'{_fmt_eff(it["eff"])}</span>'
+            f'<span class="up-chev">›</span></span></div>'
+            f'<div class="up-detail">{"".join(drows)}</div></div>')
+    parts.append("</div></div>")
+    return "".join(parts)
 
 
 # 積み上げ面の帯は、大きな面同士の色差を抑えるため、棒・円の階調
@@ -639,7 +761,7 @@ function placeLabels(row, pct) {
   }
 }
 function relayoutBars() {
-  document.querySelectorAll('[data-bars] .row').forEach(function (r) {
+  document.querySelectorAll('[data-bars] .row, [data-uprice] .row').forEach(function (r) {
     var fill = r.querySelector('.rtrack i');
     var pct = parseFloat((fill.style.width || '0').replace('%', '')) || 0;
     placeLabels(r, pct);
@@ -689,14 +811,36 @@ document.querySelectorAll('[data-metric]').forEach(function (btn) {
     relayoutBars();
   });
 });
+document.querySelectorAll('.up-head').forEach(function (h) {
+  h.addEventListener('click', function () {
+    var item = h.closest('.up-item');
+    var wrap = h.closest('[data-uprice]');
+    var was = item.classList.contains('open');
+    wrap.querySelectorAll('.up-item').forEach(function (x) {
+      x.classList.remove('open');
+    });
+    if (!was) item.classList.add('open');
+  });
+});
 (function () {
   var ORDER_KEY = 'usage-report-chart-order';
   function items(panel) {
     return Array.prototype.slice.call(panel.querySelectorAll(':scope > [data-key]'));
   }
   function applyOrderTo(panel, order) {
+    var def = items(panel).map(function (el) { return el.getAttribute('data-key'); });
+    var merged = order.filter(function (k) { return def.indexOf(k) >= 0; });
+    def.forEach(function (k, i) {
+      if (merged.indexOf(k) >= 0) return;
+      var pos = 0;
+      for (var j = i - 1; j >= 0; j--) {
+        var p = merged.indexOf(def[j]);
+        if (p >= 0) { pos = p + 1; break; }
+      }
+      merged.splice(pos, 0, k);
+    });
     items(panel).sort(function (a, b) {
-      return order.indexOf(a.getAttribute('data-key')) - order.indexOf(b.getAttribute('data-key'));
+      return merged.indexOf(a.getAttribute('data-key')) - merged.indexOf(b.getAttribute('data-key'));
     }).forEach(function (el) { panel.appendChild(el); });
   }
   var saved = null;
@@ -829,6 +973,9 @@ def build_html(body: dict, today: datetime) -> str:
         mc = model_chart(w, color_of)
         if mc:
             parts.append(mc)
+        up = unit_price_chart(w, color_of)
+        if up:
+            parts.append(up)
         lc = line_chart(w)
         if lc:
             parts.append(lc)
@@ -873,6 +1020,21 @@ p{{margin:4px 0 8px}}
 .model-scroll button.active{{background:#1a1a1a;color:#fff;border-color:#1a1a1a}}
 .seg{{margin:8px 0}}
 .pie-title{{font-weight:bold;font-size:13px;margin-bottom:6px;padding-right:24px}}
+.cat-legend{{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#444;margin:0 0 6px;padding-right:24px}}
+.cat-legend i{{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}}
+.up-head{{cursor:pointer}}
+[data-uprice] .rtrack{{right:84px}}
+.up-chev{{position:absolute;top:0;right:2px;height:16px;display:flex;align-items:center;color:#999;font-size:14px;transition:transform .15s}}
+.up-item.open .up-chev{{transform:rotate(90deg)}}
+.up-detail{{display:none;padding:2px 0 4px 10px}}
+.up-item.open .up-detail{{display:block}}
+.up-drow{{display:flex;align-items:center;gap:7px;margin:5px 0}}
+.up-chip{{width:10px;height:10px;border-radius:2px;flex:none}}
+.up-track{{flex:1;height:16px;background:#eee;border-radius:2px;position:relative;display:block}}
+.up-track i{{position:absolute;left:0;top:0;height:16px;border-radius:2px}}
+.up-dval{{position:absolute;top:50%;transform:translateY(-50%);font-size:11px;font-weight:600;white-space:nowrap}}
+.up-dval.in{{color:#fff}}
+.up-dval.out{{color:#1a1a1a}}
 .lleg{{display:flex;gap:14px;font-size:11px;margin:0 0 4px}}
 .lleg-i{{display:inline-flex;align-items:center;gap:5px}}
 .lleg-s{{display:inline-block;width:14px;height:3px;border-radius:2px}}
@@ -894,6 +1056,8 @@ body{{padding:0 8px}}
 .rname{{height:14px}}
 .rvalue{{height:14px;font-size:11px}}
 .chart{{padding:8px}}
+[data-uprice] .rtrack{{right:74px}}
+.up-chev{{height:14px}}
 .tab-labels label{{padding:5px 12px}}
 .metric-btns button{{padding:5px 12px}}
 }}
@@ -908,6 +1072,9 @@ body{{background:#121212;color:#e8e8e8}}
 .model-scroll button{{background:#1e1e1e;border-color:#555;color:#e8e8e8}}
 .model-scroll button.active{{background:#fff;color:#000;border-color:#fff}}
 .drag-slot{{border-color:#444}}
+.cat-legend{{color:#bbb}}
+.up-track{{background:#333}}
+.up-dval.out{{color:#e8e8e8}}
 .rname.out{{color:#e8e8e8}}
 .pie-pct{{color:#aaa}}
 }}
