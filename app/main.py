@@ -4,7 +4,7 @@
   Authorization: Bearer <key> または X-API-Key: <key> ヘッダで照合。
   /healthz のみ認証不要。
 - 起動時にコレクタのバックグラウンドタスクを開始し、
-  COLLECT_INTERVAL_SEC（既定 300 秒）ごとにローカルログを走査する。
+  COLLECT_INTERVAL_SEC（既定 60 秒）ごとにローカルログを走査する。
 - 公開パスのプレフィックス対応（サブドメイン / パス配下の両対応）:
   サブドメインのルートで公開する場合はプレフィックスなしでそのまま動く。
   パス配下（例 https://ai.nekono.dev/usage/）で公開する場合、Cloudflare
@@ -52,7 +52,7 @@ API_KEY = os.environ.get("APP_API_KEY", "")
 if not API_KEY:
     raise RuntimeError("APP_API_KEY が未設定です。環境変数で API キーを設定してください。")
 
-COLLECT_INTERVAL_SEC = int(os.environ.get("COLLECT_INTERVAL_SEC", "300"))
+COLLECT_INTERVAL_SEC = int(os.environ.get("COLLECT_INTERVAL_SEC", "60"))
 PROVIDER_SYNC_INTERVAL_SEC = int(os.environ.get("PROVIDER_SYNC_INTERVAL_SEC", "3600"))
 
 # ビルド時に Dockerfile の ARG GIT_COMMIT から埋め込まれる
