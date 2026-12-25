@@ -51,7 +51,7 @@ function dateRange(from, to) {
 
 // リアルタイム表示用に、直近 hours 時間を1分ごと・モデル別で取る。
 // 取れなくても週次・月次は出せるよう、失敗時は null を返す。
-export async function fetchTimeline(baseUrl, apiKey, hours = 24) {
+export async function fetchTimeline(baseUrl, apiKey, hours = 25) {
   const base = baseUrl.replace(/\/+$/, "");
   try {
     const res = await fetch(`${base}/v1/timeline?hours=${hours}&bucket_minutes=1`, {

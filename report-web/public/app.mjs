@@ -1,10 +1,10 @@
 // 画面の更新役。/api/report からデータを取り、グラフ部分だけを差し替える。
 // 通信できないときは、この端末に保存した前回のデータを表示する。
-// 更新間隔は画面で指定でき（1秒〜）、端末ごとに記憶する。1分より短い
-// ときは、リアルタイム表示の直近分だけを /api/realtime から取り直す
-// （週次・月次は前日までの集計なので、1分ごとのままでよい）。
+// リアルタイム表示の更新間隔は画面で指定でき（1秒〜）、端末ごとに記憶する。
+// 1分より短いときは、直近分だけを /api/realtime から取り直す。
+// 週次・月次は前日までの集計なので、指定によらず1分ごとに取り直す。
 import { asOfLine, buildPanels } from "/render.mjs";
-import { mergeTimeline, showRealtime } from "/realtime.mjs";
+import { mergeTimeline, mountRealtime, showRealtime } from "/realtime.mjs";
 
 const API = "/api/report";
 const DATA_CACHE = "report-data";
@@ -19,6 +19,7 @@ const tabs = document.querySelector(".tabs");
 const asOf = document.getElementById("as-of");
 const message = document.getElementById("message");
 const button = document.getElementById("refresh");
+mountRealtime(tabs);
 const intervalInput = document.getElementById("interval");
 const realtimeTab = document.getElementById("tab-realtime");
 
@@ -37,7 +38,7 @@ function show(report) {
   shownReport = report;
   asOf.innerHTML = asOfLine(report.collectedAt, report.body.last_30d.to, true);
   document.title = `AI利用量 ${report.titleDate}`;
-  showRealtime(tabs, report);
+  showRealtime(report);
   const body = JSON.stringify(report.body);
   if (body === shownBody) return;
   const html = buildPanels(report.body);
@@ -133,14 +134,14 @@ async function refresh(recentOnly = false) {
 function refreshIfStale() {
   if (document.hidden || loading) return;
   const now = Date.now();
+  const sec = realtimeTab.checked ? intervalSec : FULL_SEC;
   const passed = (since, sec) => now - since >= sec * 1000;
   if (failed) {
     if (passed(lastAny, RETRY_SEC)) refresh();
-  } else if (passed(lastFull, Math.max(FULL_SEC, intervalSec))) {
+  } else if (passed(lastFull, Math.max(FULL_SEC, sec))) {
     refresh();
   } else if (
-    intervalSec < FULL_SEC && realtimeTab.checked && shownReport?.timeline &&
-    passed(lastAny, intervalSec)
+    sec < FULL_SEC && shownReport?.timeline && passed(lastAny, sec)
   ) {
     refresh(true);
   }
