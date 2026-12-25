@@ -250,17 +250,20 @@ Admin キーについて:
 1. 管理 API で更新リクエストを受けると、アプリは共有ボリューム
    （`control`）の `update-request.json` に意図を記録するだけです
 2. updater がそれを検出し、固定手順のみを実行します:
-   稼働中コンテナのラベルから compose プロジェクト名を特定 →
+   updater 自身のコンテナラベルから compose プロジェクト名を特定 →
    専用ボリューム内の自前クローンを `git fetch` して対象 ref を
-   チェックアウト → `docker compose build app`（コミットハッシュを
-   バージョンとして埋め込み）→ `docker compose up -d app`
-   → `/healthz` で疎通確認。ブランチのチェックアウトは通常
+   チェックアウト → DB をバックアップ → `app` と `report-web` のうち
+   稼働中のものを `docker compose build`（コミットハッシュを
+   バージョンとして埋め込み）→ `docker compose up -d`
+   → HTTP で疎通確認。ブランチのチェックアウトは通常
    `pull --ff-only` で進め、リモートの履歴が書き換えられて分岐していた
    場合は `origin` の向き先へ `reset --hard` して自動追従します
    （ロールバック用に旧コミットは保持されます）。compose は
    プロジェクトディレクトリを cwd に実行し、ログディレクトリの
    マウント元は稼働中コンテナから引き継ぎます
-3. 疎通に失敗したら旧コミットへ戻して再ビルドし、自動でロールバックします
+3. ビルドや疎通に失敗したら、更新前のイメージに戻して起動し直します
+   （自動ロールバック）。DB の中身は戻しません。必要なら更新前の
+   バックアップ（`backups/pre-update-*.db`、直近5件）から復元します
 4. 進行と結果は `update-status.json` に書かれ、`GET /v1/admin/status` や
    `GET /v1/admin/update` から確認できます。処理済みリクエストは
    `control/history/` に残ります
@@ -279,10 +282,31 @@ Admin キーについて:
   認証情報は不要です
 - この機能の初回有効化と、updater 自体の更新だけは手動です
   （ホストのチェックアウトで `git pull` して
-  `docker compose up -d --build updater`）。以降の app 更新は
-  リクエスト経由でできます
+  `docker compose up -d --build updater`）。以降の `app` と
+  `report-web` の更新はリクエスト経由か、下記の自動更新でできます
 - 動作確認だけしたい場合は `.env` に `UPDATER_DRY_RUN=1` を設定すると、
   updater が git / docker を実行せず成功扱いで状態だけ進めます
+
+### main の自動反映（任意）
+
+`.env` に `AUTO_UPDATE=1` を設定し、ホストのチェックアウトで
+`git pull` してから `docker compose up -d --build updater` を実行すると、
+updater が `AUTO_UPDATE_INTERVAL_SEC`（既定300秒、下限60秒）ごとに `main` を
+確認し、稼働中の版と違えば上記と同じ手順で更新します。既定は無効です。
+
+- `main` へのマージがそのまま稼働環境へ反映されます。更新後の確認は
+  HTTP の応答だけなので、内容の確認はマージ前に済ませてください
+- 同じコミットは一度しか試しません。失敗した版は、`main` が次に進むまで
+  再試行しません。一時的な原因で失敗した場合は `POST /v1/admin/update` で
+  やり直せます
+- 更新前の DB バックアップに失敗したときは、更新を中止します
+- メンテナンスモード中と、`app` を止めている間は確認しません
+- 手動で `develop` やタグへ切り替えた場合も、`main` が次に進むと `main` に
+  戻ります。別の版で固定したいときは無効にしてください
+- 結果は `GET /v1/admin/update` の `last_status` で確認できます
+  （自動更新の `request_id` は `auto-` で始まります）
+- updater 自身、`cloudflared`、新しく増えたサービスは対象外です。
+  これらはホストで手動更新します
 
 ## ログの取り込み仕様
 
