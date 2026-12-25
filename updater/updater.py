@@ -12,15 +12,21 @@ clone / fetch に認証は不要（URL は差し替え可能）。
 
 動作:
 - CONTROL_DIR（アプリと共有するボリューム）の update-request.json を監視
+- AUTO_UPDATE=1 のときは AUTO_UPDATE_INTERVAL_SEC ごとに origin の main を
+  確認し、稼働中の版と違えばリクエストと同じ手順で更新する。同じコミットは
+  一度しか試さない（壊れた版の再ビルドを繰り返さないため）
 - リクエストが来たら固定手順のみ実行する（任意コマンド実行はしない）
-  1. 稼働中アプリのコンテナラベルから compose プロジェクト名を特定
+  1. updater 自身のコンテナラベルから compose プロジェクト名を特定
   2. 自前クローンを fetch して対象 ref（main / develop / vX.Y.Z のみ）を
      チェックアウト。ブランチは pull --ff-only を試み、分岐していたら
      （履歴の書き換え等）origin の向き先へ reset --hard で自動追従する
-  3. docker compose build app（GIT_COMMIT を埋め込み）→ up -d app。
+  3. 稼働中のイメージに別名（:pre-update）を付けて残し、DB をバックアップ（自動更新では失敗したら更新を中止する）
+  4. app と report-web のうち稼働中のものを docker compose build
+     （GIT_COMMIT を埋め込み）→ up -d。
      compose はプロジェクトディレクトリを cwd にして実行し、ログ
      ディレクトリのマウント元は稼働中コンテナから引き継ぐ
-  4. /healthz で疎通確認。失敗したら旧コミットへ戻して再ビルド（ロールバック）
+  5. HTTP で疎通確認。失敗したら更新前のイメージに戻して起動し直す
+     （ロールバック。再ビルドしないので、通信できなくても戻せる）
 - 進行状況と結果は update-status.json に書き、アプリの管理 API から読める
 - 処理済みリクエストは history/ へ移し、同じ request_id は二度実行しない
 - リクエストの有効期限は REQUEST_TTL_SEC（既定 600 秒）。過ぎたものは失効扱い
@@ -32,6 +38,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -43,17 +50,28 @@ CONTROL_DIR = Path(os.environ.get("CONTROL_DIR", "/control"))
 PROJECT_DIR = Path(os.environ.get("PROJECT_DIR", "/src/repo"))
 REPO_URL = os.environ.get("GIT_REPO_URL") or \
     "https://github.com/nekono-dev/ai-usage-aggregator.git"
-HEALTH_URL = os.environ.get("APP_HEALTH_URL", "http://app:8000/healthz")
+# 更新対象のサービスと、更新後の疎通確認に使う URL
+HEALTH_URLS = {
+    "app": os.environ.get("APP_HEALTH_URL", "http://app:8000/healthz"),
+    "report-web": os.environ.get("REPORT_WEB_HEALTH_URL",
+                                 "http://report-web:8080/"),
+}
 POLL_INTERVAL_SEC = float(os.environ.get("POLL_INTERVAL_SEC", "5"))
 REQUEST_TTL_SEC = float(os.environ.get("REQUEST_TTL_SEC", "600"))
 HEALTH_TIMEOUT_SEC = float(os.environ.get("HEALTH_TIMEOUT_SEC", "120"))
 DRY_RUN = os.environ.get("UPDATER_DRY_RUN", "") not in ("", "0", "false")
+AUTO_UPDATE = os.environ.get("AUTO_UPDATE", "") not in ("", "0", "false")
+# 短すぎる指定で GitHub へ負荷をかけないよう、下限を 60 秒にする
+AUTO_UPDATE_INTERVAL_SEC = max(
+    60.0, float(os.environ.get("AUTO_UPDATE_INTERVAL_SEC") or "300"))
+AUTO_UPDATE_REF = "main"
 
 REQUEST_FILE = CONTROL_DIR / "update-request.json"
 STATUS_FILE = CONTROL_DIR / "update-status.json"
 STATE_FILE = CONTROL_DIR / "updater-state.json"
 LOG_FILE = CONTROL_DIR / "updater.log"
 HISTORY_DIR = CONTROL_DIR / "history"
+MAINTENANCE_FILE = CONTROL_DIR / "maintenance.json"
 
 _ALLOWED_REF = re.compile(r"^(main|develop|v\d+\.\d+\.\d+)$")
 _GIT = ["git", "-c", f"safe.directory={PROJECT_DIR}", "-C", str(PROJECT_DIR)]
@@ -131,16 +149,26 @@ def set_status(request_id: str, state: str, **extra) -> None:
     log(f"request {request_id}: {state} {extra if extra else ''}")
 
 
-def processed_ids() -> list[str]:
+def _state_list(key: str) -> list[str]:
+    return list((read_json(STATE_FILE) or {}).get(key, []))
+
+
+def _remember(key: str, value: str) -> None:
+    """状態ファイルの key の一覧へ value を足す（直近 50 件だけ残す）。"""
+    values = _state_list(key)
+    if value in values:
+        return
     state = read_json(STATE_FILE) or {}
-    return list(state.get("processed", []))
+    state[key] = (values + [value])[-50:]
+    write_json_atomic(STATE_FILE, state)
+
+
+def processed_ids() -> list[str]:
+    return _state_list("processed")
 
 
 def mark_processed(request_id: str) -> None:
-    ids = processed_ids()
-    if request_id not in ids:
-        ids.append(request_id)
-    write_json_atomic(STATE_FILE, {"processed": ids[-50:]})
+    _remember("processed", request_id)
 
 
 def archive_request(request_id: str) -> None:
@@ -153,12 +181,15 @@ def archive_request(request_id: str) -> None:
 
 
 def run(cmd: list[str], env_extra: dict | None = None, timeout: int = 1800,
-        cwd: str | None = None) -> tuple[int, str]:
+        cwd: str | None = None, stdout_only: bool = False) -> tuple[int, str]:
     env = dict(os.environ)
     if env_extra:
         env.update(env_extra)
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
                           env=env, cwd=cwd)
+    if stdout_only and proc.returncode == 0:
+        # 出力を値として読む場合。警告（stderr）を混ぜず、切り詰めもしない
+        return 0, proc.stdout.strip()
     out = (proc.stdout + proc.stderr).strip()
     return proc.returncode, out[-500:]
 
@@ -167,29 +198,64 @@ def git(*args: str) -> tuple[int, str]:
     return run(_GIT + list(args), env_extra=_git_env, timeout=300)
 
 
-def _app_container() -> str | None:
-    code, out = run(["docker", "ps", "-q", "--filter",
-                     "label=com.docker.compose.service=app"], timeout=60)
+def _inspect(target: str, template: str) -> str:
+    code, out = run(["docker", "inspect", "--format", template, target],
+                    timeout=60, stdout_only=True)
+    return out if code == 0 else ""
+
+
+def discover_project() -> str | None:
+    """updater 自身のコンテナのラベルから compose プロジェクト名を特定する。
+
+    プロジェクト名がずれると別プロジェクトとして作り直してしまうため、
+    推測ではなく実行中コンテナの実績値を使う。同じホストに app という名前の
+    サービスを持つ別プロジェクトがあっても取り違えないよう、自分を基準にする。
+    """
+    return _inspect(
+        socket.gethostname(),
+        '{{ index .Config.Labels "com.docker.compose.project" }}') or None
+
+
+def service_container(project: str, service: str) -> str | None:
+    code, out = run(["docker", "ps", "-q",
+                     "--filter", f"label=com.docker.compose.project={project}",
+                     "--filter", f"label=com.docker.compose.service={service}",
+                     "--filter", "label=com.docker.compose.oneoff=False"],
+                    timeout=60, stdout_only=True)
     if code != 0 or not out:
         return None
     return out.splitlines()[0].strip()
 
 
-def discover_project() -> str | None:
-    """稼働中 app コンテナのラベルから compose プロジェクト名を特定する。
+def running_services(project: str) -> dict[str, dict]:
+    """更新対象のうち稼働中のサービスと、その版・イメージを返す。
 
-    プロジェクト名がずれると別プロジェクトとして作り直してしまうため、
-    推測ではなく実行中コンテナの実績値を使う。
+    version はビルド時に埋め込んだコミット。手動ビルド等で不明なら空。
     """
-    container = _app_container()
-    if not container:
-        return None
-    code, out = run(["docker", "inspect", "--format",
-                     "{{ index .Config.Labels \"com.docker.compose.project\" }}",
-                     container], timeout=60)
-    if code != 0:
-        return None
-    return out.strip() or None
+    services = {}
+    for name in HEALTH_URLS:
+        container = service_container(project, name)
+        if not container:
+            continue
+        env = _inspect(container, "{{ json .Config.Env }}")
+        try:
+            values = dict(e.split("=", 1) for e in json.loads(env or "[]"))
+        except ValueError:
+            values = {}
+        version = values.get("APP_VERSION", "")
+        services[name] = {
+            "version": version if re.fullmatch(r"[0-9a-f]{7,40}", version) else "",
+            "image_id": _inspect(container, "{{ .Image }}"),
+            "image_name": _inspect(container, "{{ .Config.Image }}"),
+        }
+    return services
+
+
+def is_current(services: dict[str, dict], commit: str) -> bool:
+    """稼働中の全サービスが commit からビルドされたものなら True。"""
+    return bool(services) and all(
+        s["version"] and commit.startswith(s["version"])
+        for s in services.values())
 
 
 # compose ファイルのログディレクトリは ${CLAUDE_LOG_DIR:-./logs/claude} の
@@ -202,14 +268,11 @@ _LOG_MOUNT_ENVS = {"/logs/claude": "CLAUDE_LOG_DIR",
 _RUNTIME_ENV: dict = {}
 
 
-def discover_log_env() -> dict:
-    container = _app_container()
+def discover_log_env(project: str) -> dict:
+    container = service_container(project, "app")
     if not container:
         return {}
-    code, out = run(["docker", "inspect", "--format", "{{ json .Mounts }}",
-                     container], timeout=60)
-    if code != 0:
-        return {}
+    out = _inspect(container, "{{ json .Mounts }}")
     try:
         mounts = json.loads(out)
     except json.JSONDecodeError:
@@ -222,19 +285,20 @@ def discover_log_env() -> dict:
     return envs
 
 
-def compose(project: str, *args: str, env_extra: dict | None = None) -> tuple[int, str]:
+def compose(project: str, *args: str, env_extra: dict | None = None,
+            stdout_only: bool = False) -> tuple[int, str]:
     merged = dict(_RUNTIME_ENV)
     if env_extra:
         merged.update(env_extra)
-    return run(["docker", "compose", "-p", project, *args],
-               env_extra=merged, timeout=1800, cwd=str(PROJECT_DIR))
+    return run(["docker", "compose", "-p", project, *args], env_extra=merged,
+               timeout=1800, cwd=str(PROJECT_DIR), stdout_only=stdout_only)
 
 
-def wait_health() -> bool:
+def wait_health(url: str) -> bool:
     deadline = time.time() + HEALTH_TIMEOUT_SEC
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(HEALTH_URL, timeout=5) as resp:
+            with urllib.request.urlopen(url, timeout=5) as resp:
                 if resp.status == 200:
                     return True
         except Exception:
@@ -272,20 +336,79 @@ def checkout_ref(ref: str) -> tuple[int, str, str]:
     return code, out, ""
 
 
-def build_and_restart(project: str, commit: str) -> tuple[bool, str]:
-    code, out = compose(project, "build", "app",
-                        env_extra={"GIT_COMMIT": commit})
-    if code != 0:
-        return False, f"build failed: {out}"
-    code, out = compose(project, "up", "-d", "app")
+# app コンテナ内で実行する DB バックアップ。管理 API と同じ処理を使い、
+# 手動のバックアップと区別できる名前に変えて、直近 5 件だけ残す。
+_BACKUP_SCRIPT = """
+from app.main import _backup_dir, admin_backup
+d = _backup_dir()
+name = admin_backup()["name"]
+(d / name).rename(d / name.replace("usage-", "pre-update-", 1))
+for old in sorted(d.glob("pre-update-*.db"))[:-5]:
+    old.unlink()
+"""
+
+
+def backup_db(project: str) -> tuple[bool, str]:
+    container = service_container(project, "app")
+    if not container:
+        return False, "app container is not running"
+    code, out = run(["docker", "exec", container, "python", "-c",
+                     _BACKUP_SCRIPT], timeout=600)
+    return code == 0, out
+
+
+def start_and_check(project: str, names: list[str]) -> tuple[bool, str]:
+    code, out = compose(project, "up", "-d", "--no-build", *names)
     if code != 0:
         return False, f"up failed: {out}"
-    if not wait_health():
-        return False, "health check timed out"
+    for name in names:
+        if not wait_health(HEALTH_URLS[name]):
+            return False, f"health check timed out: {name}"
     return True, "ok"
 
 
-def process_request(req: dict) -> None:
+def build_and_restart(project: str, commit: str,
+                      names: list[str]) -> tuple[bool, str]:
+    code, out = compose(project, "build", *names,
+                        env_extra={"GIT_COMMIT": commit})
+    if code != 0:
+        return False, f"build failed: {out}"
+    return start_and_check(project, names)
+
+
+def _backup_tag(image_name: str) -> str:
+    return f"{image_name.split('@')[0].split(':')[0]}:pre-update"
+
+
+def keep_images(services: dict[str, dict]) -> tuple[bool, str]:
+    """稼働中のイメージに別名を付けて残す。
+
+    Docker の設定によっては、同じ名前で新しくビルドした時点で古い
+    イメージが消えるため、ロールバック用に名前を付けておく必要がある。
+    """
+    for s in services.values():
+        code, out = run(["docker", "tag", s["image_id"],
+                         _backup_tag(s["image_name"])], timeout=60)
+        if code != 0:
+            return False, out
+    return True, ""
+
+
+def rollback(project: str, commit: str,
+             services: dict[str, dict]) -> tuple[bool, str]:
+    """更新前のコミットとイメージに戻して起動し直す。"""
+    code, out = git("checkout", commit)
+    if code != 0:
+        return False, f"checkout failed: {out}"
+    for s in services.values():
+        code, out = run(["docker", "tag", _backup_tag(s["image_name"]),
+                         s["image_name"]], timeout=60)
+        if code != 0:
+            return False, f"image restore failed: {out}"
+    return start_and_check(project, list(services))
+
+
+def process_request(req: dict, auto: bool = False) -> None:
     global _RUNTIME_ENV
     request_id = str(req.get("request_id", ""))
     ref = str(req.get("ref", ""))
@@ -302,9 +425,14 @@ def process_request(req: dict) -> None:
     project = discover_project()
     if not project:
         set_status(request_id, "failed", ref=ref,
-                   detail="could not discover compose project from running app container")
+                   detail="could not discover compose project from updater container")
         return
-    _RUNTIME_ENV = discover_log_env()
+    services = running_services(project)
+    if "app" not in services:
+        set_status(request_id, "failed", ref=ref,
+                   detail="app container is not running")
+        return
+    _RUNTIME_ENV = discover_log_env(project)
     ok_clone, clone_detail = ensure_clone()
     if not ok_clone:
         set_status(request_id, "failed", ref=ref, detail=clone_detail)
@@ -314,26 +442,66 @@ def process_request(req: dict) -> None:
         set_status(request_id, "failed", ref=ref, detail=f"rev-parse failed: {prev}")
         return
     prev = prev.strip()
+    # 手元のソースと稼働中の版は一致するとは限らない（初回取得の直後など）。
+    # 稼働中の版が分かるときは、それを更新前のコミットとして扱う
+    running = services["app"]["version"]
+    if running:
+        code, out = git("rev-parse", "--verify", f"{running}^{{commit}}")
+        if code == 0:
+            prev = out.strip()
     code, out, note = checkout_ref(ref)
     if code != 0:
         set_status(request_id, "failed", ref=ref, detail=f"checkout failed: {out}")
         return
     code, new = git("rev-parse", "HEAD")
-    new = new.strip() if code == 0 else ""
-    if new and new == prev:
+    if code != 0:
+        set_status(request_id, "failed", ref=ref, detail=f"rev-parse failed: {new}")
+        return
+    new = new.strip()
+    # 途中で落ちても自動更新が同じ版を繰り返さないよう、着手前に記録する
+    _remember("attempted", new)
+    if is_current(services, new):
         set_status(request_id, "done", ref=ref, detail="already up to date",
                    from_version=prev, to_version=new)
         return
-    ok, detail = build_and_restart(project, new[:12])
+    # 切り替え先の compose に無いサービスは対象から外す（古いタグなど）
+    code, out = compose(project, "config", "--services", stdout_only=True)
+    if code != 0:
+        git("checkout", prev)
+        set_status(request_id, "failed", ref=ref, detail=f"config failed: {out}")
+        return
+    services = {k: v for k, v in services.items() if k in out.split()}
+    # 戻すための準備。自動更新では、どちらかに失敗したら更新しない。
+    # 手動更新は、壊れた app を直すためのこともあるので続行する
+    kept, keep_detail = keep_images(services)
+    saved, save_detail = backup_db(project)
+    problems = []
+    if not kept:
+        problems.append(f"could not keep current images: {keep_detail}")
+    if not saved:
+        problems.append(f"backup failed: {save_detail}")
+    if problems:
+        log("; ".join(problems))
+        if auto:
+            git("checkout", prev)
+            set_status(request_id, "failed", ref=ref,
+                       detail="; ".join(problems),
+                       from_version=prev, to_version=prev)
+            return
+    ok, detail = build_and_restart(project, new[:12], list(services))
     if ok:
         extra = {"detail": note} if note else {}
         set_status(request_id, "done", ref=ref,
                    from_version=prev, to_version=new, **extra)
         return
-    # ロールバック: 旧コミットへ戻して再ビルド
+    if not kept:
+        # 前回の更新で残した別名は今の版ではないため、戻し先に使わない
+        set_status(request_id, "failed", ref=ref,
+                   detail=f"{detail}; cannot roll back: {keep_detail}",
+                   from_version=prev, to_version=new)
+        return
     log(f"update failed ({detail}); rolling back to {prev}")
-    git("checkout", prev)
-    ok2, detail2 = build_and_restart(project, prev[:12])
+    ok2, detail2 = rollback(project, prev, services)
     if ok2:
         set_status(request_id, "rolled_back", ref=ref, detail=detail,
                    from_version=prev, to_version=prev)
@@ -343,12 +511,56 @@ def process_request(req: dict) -> None:
                    from_version=prev, to_version=new)
 
 
+def check_auto_update() -> None:
+    """origin の main を確認し、まだ試していない新しい版なら更新する。"""
+    if (read_json(MAINTENANCE_FILE) or {}).get("enabled"):
+        return  # メンテナンス中は手作業と競合しないよう何もしない
+    project = discover_project()
+    services = running_services(project) if project else {}
+    if "app" not in services:
+        return  # DB の取り込みなどで app を止めている間は触らない
+    ok, detail = ensure_clone()
+    if not ok:
+        log(f"auto update: {detail}")
+        return
+    code, out = run(_GIT + ["ls-remote", "origin",
+                            f"refs/heads/{AUTO_UPDATE_REF}"],
+                    env_extra=_git_env, timeout=60, stdout_only=True)
+    commit = out.split()[0] if code == 0 and out else ""
+    if not commit:
+        log(f"auto update: ls-remote failed: {out}")
+        return
+    if commit in _state_list("attempted"):
+        return
+    if is_current(services, commit):
+        # 記録しておくと、後から手動で別の版へ切り替えても、main が
+        # 次に進むまでは自動更新が上書きしない
+        _remember("attempted", commit)
+        return
+    request_id = f"auto-{commit[:12]}-{int(time.time())}"
+    try:
+        process_request({"request_id": request_id, "ref": AUTO_UPDATE_REF},
+                        auto=True)
+    except Exception as e:  # 結果を running のまま残さない
+        set_status(request_id, "failed", ref=AUTO_UPDATE_REF,
+                   detail=f"updater error: {e}")
+
+
 def main() -> int:
-    log(f"updater started (dry_run={DRY_RUN}, project_dir={PROJECT_DIR})")
+    log(f"updater started (dry_run={DRY_RUN}, project_dir={PROJECT_DIR}, "
+        f"auto_update={AUTO_UPDATE_INTERVAL_SEC if AUTO_UPDATE else 'off'})")
     ok_clone, clone_detail = ensure_clone()
     if not ok_clone:
         log(f"initial clone skipped/failed: {clone_detail} "
             "(will retry on update request)")
+    # 自動更新の途中で updater が止まっていた場合、結果を実行中のまま残さない
+    # （手動のリクエストはファイルが残っているので、この後やり直される）
+    last = read_json(STATUS_FILE) or {}
+    if last.get("state") == "running" and \
+            str(last.get("request_id", "")).startswith("auto-"):
+        set_status(last["request_id"], "failed", ref=last.get("ref"),
+                   detail="interrupted by updater restart")
+    next_auto_check = 0.0
     while True:
         try:
             req = read_json(REQUEST_FILE)
@@ -369,6 +581,9 @@ def main() -> int:
                         set_status(request_id, "failed", detail=f"updater error: {e}")
                     mark_processed(request_id)
                     archive_request(request_id)
+            elif AUTO_UPDATE and not DRY_RUN and time.monotonic() >= next_auto_check:
+                next_auto_check = time.monotonic() + AUTO_UPDATE_INTERVAL_SEC
+                check_auto_update()
         except Exception as e:
             log(f"loop error: {e}")
         time.sleep(POLL_INTERVAL_SEC)

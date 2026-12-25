@@ -2,9 +2,6 @@ FROM python:3.13-slim
 
 ARG APP_UID=10001
 ARG APP_GID=10001
-# ビルド対象の git コミット。アプリの /v1/admin/status が version として返す
-ARG GIT_COMMIT=unknown
-ENV APP_VERSION=${GIT_COMMIT}
 
 # 名前付きボリュームの初期所有者を、実行ユーザーに合わせる。
 RUN test "$APP_UID" -gt 0 && test "$APP_GID" -gt 0 \
@@ -16,6 +13,11 @@ WORKDIR /app
 RUN pip install --no-cache-dir fastapi uvicorn
 
 COPY app/ ./app/
+
+# ビルド対象の git コミット。アプリの /v1/admin/status が version として返す。
+# コミットごとに変わるので、依存の取得をやり直さないよう後ろに置く
+ARG GIT_COMMIT=unknown
+ENV APP_VERSION=${GIT_COMMIT}
 
 USER ${APP_UID}:${APP_GID}
 

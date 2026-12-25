@@ -43,6 +43,8 @@ services:
     restart: always
     build:
       context: ./report-web
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
     read_only: true
     cap_drop:
       - ALL
@@ -88,6 +90,9 @@ services:
       APP_HEALTH_URL: http://app:8000/healthz
       # 動作確認用。1 のときは git / docker を実行せず成功扱いで状態だけ進める
       UPDATER_DRY_RUN: "${UPDATER_DRY_RUN:-}"
+      # 1 のとき、main の更新を定期的に確認して自動で反映する（既定は無効）
+      AUTO_UPDATE: "${AUTO_UPDATE:-}"
+      AUTO_UPDATE_INTERVAL_SEC: "${AUTO_UPDATE_INTERVAL_SEC:-300}"
       # 自前クローンの取得元（公開リポジトリ。未指定なら公式 URL）
       GIT_REPO_URL: "${GIT_REPO_URL:-}"
     volumes:

@@ -71,6 +71,16 @@ install.sh が clone、.env 生成（APP_API_KEY はランダム）、起動、
    ある場合は、履歴書き換えへ自動追従したという意味（異常ではない）
 4. `GET /v1/admin/status` の version が新しいコミットになっていること
 
+### 更新（main の自動反映、任意）
+
+- .env に `AUTO_UPDATE=1` を設定し、ホストのチェックアウトで git pull してから
+  `docker compose up -d --build updater` を実行する。以後は main の更新が
+  自動で反映される。main へのマージが即反映になるため、有効にする前に
+  ユーザーへ確認すること
+- 状態は `GET /v1/admin/update` の last_status で確認する。
+  `rolled_back` / `failed` の版は自動では再試行されないので、原因を直して
+  main を進めるか、`POST /v1/admin/update` でやり直す
+
 ### バックアップ
 
 - `POST /v1/admin/backup` → `GET /v1/admin/backups` で一覧確認。
@@ -87,7 +97,7 @@ install.sh が clone、.env 生成（APP_API_KEY はランダム）、起動、
   Admin キー等）: .env を編集し `docker compose up -d app`
   （ホストのブートストラップ用チェックアウトで実行。古い場合は
   先に git pull する）
-- updater の設定（GIT_REPO_URL）: .env 編集後に
+- updater の設定（GIT_REPO_URL、AUTO_UPDATE 等）: .env 編集後に
   `docker compose up -d updater`
 
 ### API 計測の有効化
