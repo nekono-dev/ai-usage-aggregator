@@ -1195,7 +1195,10 @@ export function buildHtml(body, titleDate, collectedAt = null) {
 // リアルタイム表示（realtime.mjs）の見た目。Web アプリ版だけが使う
 const REALTIME_CSS = `#tab-realtime:checked ~ .panel-realtime{display:block}
 #tab-realtime:checked ~ .controls label[for='tab-realtime']{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
-.rt-ranges{display:flex;gap:6px;margin:0 0 10px}
+.rt-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
+.rt-ranges{display:flex;gap:6px}
+.rt-interval{margin-left:auto;font-size:12px;white-space:nowrap}
+.rt-interval input{box-sizing:border-box;width:66px;height:28px;padding:0 4px;border:1px solid #999;border-radius:6px;background:transparent;color:inherit;font-size:16px;text-align:right}
 .rt-ranges button{flex:0 1 auto;padding:5px 11px;border:1px solid #ccc;border-radius:999px;background:transparent;color:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
 .rt-ranges button.active{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
 .rt-kpis{display:flex;gap:8px}
@@ -1215,8 +1218,12 @@ body .tab-labels{gap:5px}
 body .tab-labels label,body .metric-btns button{padding:6px 10px}
 body .metric-btns{white-space:nowrap}
 body .metric-btns button{margin-left:4px}
-.rt-ranges{gap:4px}
-.rt-ranges button{padding:5px 9px}
+.rt-bar{gap:4px}
+.rt-ranges{gap:3px}
+.rt-interval{font-size:11px}
+.rt-interval input{width:46px;appearance:textfield;-moz-appearance:textfield}
+.rt-interval input::-webkit-inner-spin-button{display:none}
+.rt-ranges button{padding:5px;font-size:11px}
 }
 @media (prefers-color-scheme:dark){
 #tab-realtime:checked ~ .controls label[for='tab-realtime'],.rt-ranges button.active{background:#fff;color:#000;border-color:#fff}
@@ -1242,15 +1249,13 @@ export function buildShell() {
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <style>
-#status{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:32px;font-size:13px}
+#status{display:flex;align-items:center;gap:10px;min-height:32px;font-size:13px}
 #status button{padding:4px 14px;border:1px solid #999;border-radius:999px;background:transparent;color:inherit;font-size:13px;cursor:pointer}
 #status button:disabled{opacity:.5}
-#status label{white-space:nowrap}
-#status input{width:4.6em;padding:2px 6px;border:1px solid #999;border-radius:6px;background:transparent;color:inherit;font-size:16px}
 ${REALTIME_CSS}</style>
 `,
     asOf: `<div id="as-of"><p>データを読み込んでいます…</p></div>
-<div id="status"><button type="button" id="refresh">更新</button><label>更新間隔 <input type="number" id="interval" inputmode="numeric" min="1" max="3600" step="1" value="60"> 秒</label><span id="message" role="status"></span></div>
+<div id="status"><button type="button" id="refresh">更新</button><span id="message" role="status"></span></div>
 <noscript><p>表示には JavaScript が必要です。</p></noscript>`,
     panels: "",
     tail: `<script type="module" src="/app.mjs"></script>\n`,
