@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 DB_PATH = os.environ.get("DB_PATH", "/data/usage.db")
@@ -136,6 +137,30 @@ def aggregate(date_from: str, date_to: str, group_by: str) -> list[dict]:
                 GROUP BY grp, model, billing
                 ORDER BY grp, model, billing""",
             (date_from, date_to),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def timeline(since: int, bucket_sec: int) -> list[dict]:
+    """since（epoch 秒）以降を bucket_sec 秒ごと・モデル別に集計する。
+
+    start は各区切りの開始時刻（epoch 秒）。
+    """
+    # 索引を使うため、まず文字列比較で1日広めに絞ってから正確に比べる
+    loose = datetime.fromtimestamp(since - 86400, timezone.utc).isoformat()
+    epoch = "CAST(strftime('%s', occurred_at) AS INTEGER)"
+    with connect() as conn:
+        rows = conn.execute(
+            f"""SELECT {epoch} / :step * :step AS start, model,
+                       SUM(input_tokens) AS input_tokens,
+                       SUM(output_tokens) AS output_tokens,
+                       SUM(cache_read_tokens) AS cache_read_tokens,
+                       SUM(cache_write_tokens) AS cache_write_tokens
+                FROM usage_records
+                WHERE occurred_at >= :loose AND {epoch} >= :since
+                GROUP BY start, model
+                ORDER BY start, model""",
+            {"step": bucket_sec, "loose": loose, "since": since},
         ).fetchall()
     return [dict(r) for r in rows]
 

@@ -141,6 +141,18 @@ curl -H "Authorization: Bearer $APP_API_KEY" \
   "https://usage.example.com/v1/report?group_by=model"
 ```
 
+### GET /v1/timeline?hours=24&bucket_minutes=1
+
+直近 `hours` 時間（1〜48、既定24）の利用を、`bucket_minutes` 分（1〜60、
+既定1）ごと・モデル別に返します。`now` / `from` / `start` は epoch 秒で、
+利用のない区切りは含みません。リアルタイム表示が使います。
+
+```json
+{"now":1798218000,"from":1798131600,"bucket_sec":60,
+ "rows":[{"start":1798217940,"model":"claude-opus-5-6",
+          "total_tokens":123456,"api_equivalent_cost_usd":0.12}]}
+```
+
 ### GET /v1/summary
 
 直近7日 / 30日の合計とモデル別内訳を返します。日次レポート用に主に使う想定です。

@@ -283,6 +283,22 @@ def report(date_from: str | None = Query(default=None, alias="from"),
             "note": COST_NOTE, "groups": groups}
 
 
+@app.get("/v1/timeline", dependencies=[Depends(require_api_key)])
+def timeline(hours: int = Query(default=24, ge=1, le=48),
+             bucket_minutes: int = Query(default=1, ge=1, le=60)) -> dict:
+    """直近 hours 時間の利用を bucket_minutes 分ごと・モデル別に返す。"""
+    now = int(time.time())
+    step = bucket_minutes * 60
+    since = (now - hours * 3600) // step * step
+    rows = []
+    for r in store.timeline(since, step):
+        r = _with_cost(r)
+        rows.append({k: r[k] for k in (
+            "start", "model", "total_tokens", "api_equivalent_cost_usd")})
+    return {"now": now, "from": since, "bucket_sec": step,
+            "note": COST_NOTE, "rows": rows}
+
+
 @app.get("/v1/summary", dependencies=[Depends(require_api_key)])
 def summary() -> dict:
     today = datetime.now(JST).date()

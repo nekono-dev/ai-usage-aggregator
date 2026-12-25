@@ -1,6 +1,7 @@
 // 画面の更新役。/api/report からデータを取り、グラフ部分だけを差し替える。
 // 通信できないときは、この端末に保存した前回のデータを表示する。
 import { asOfLine, buildPanels } from "/render.mjs";
+import { showRealtime } from "/realtime.mjs";
 
 const API = "/api/report";
 const DATA_CACHE = "report-data";
@@ -20,10 +21,11 @@ class LoginRequired extends Error {}
 function show(report) {
   asOf.innerHTML = asOfLine(report.collectedAt, report.body.last_30d.to);
   document.title = `AI利用量 ${report.titleDate}`;
+  showRealtime(tabs, report);
   const body = JSON.stringify(report.body);
   if (body === shownBody) return;
   const html = buildPanels(report.body);
-  tabs.querySelectorAll(".panel").forEach((p) => p.remove());
+  tabs.querySelectorAll(".panel:not(.panel-realtime)").forEach((p) => p.remove());
   tabs.insertAdjacentHTML("beforeend", html);
   window.applyReportState();
   shownBody = body;
