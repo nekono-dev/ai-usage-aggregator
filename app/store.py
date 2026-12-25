@@ -103,12 +103,15 @@ def insert_records(records: list[dict]) -> tuple[int, int]:
     return inserted, len(records) - inserted
 
 
+# occurred_at が属する日本時間の暦日（0時区切り）。DB の時刻は UTC で持つ
+_DAY_EXPR = "date(occurred_at, '+9 hours')"
+
 _GROUP_EXPR = {
-    "day": "substr(occurred_at, 1, 10)",
+    "day": _DAY_EXPR,
     "model": "model",
     "agent": "agent",
     # 日×モデル: SQL は day と同じ（呼び出し側が model でも分ける）
-    "day_model": "substr(occurred_at, 1, 10)",
+    "day_model": _DAY_EXPR,
 }
 
 
@@ -117,7 +120,7 @@ def aggregate(date_from: str, date_to: str, group_by: str) -> list[dict]:
 
     コスト計算のために内部では (グループキー, model, billing) 単位で集計
     して返す。呼び出し側でモデル別単価を掛けてグループ単位に合算する。
-    日付は occurred_at の先頭10文字（UTC の暦日）で比較する。
+    日付は日本時間の暦日で比較する。
     """
     expr = _GROUP_EXPR[group_by]
     with connect() as conn:
@@ -129,7 +132,7 @@ def aggregate(date_from: str, date_to: str, group_by: str) -> list[dict]:
                        SUM(cache_write_tokens) AS cache_write_tokens,
                        COUNT(*) AS records
                 FROM usage_records
-                WHERE substr(occurred_at, 1, 10) BETWEEN ? AND ?
+                WHERE {_DAY_EXPR} BETWEEN ? AND ?
                 GROUP BY grp, model, billing
                 ORDER BY grp, model, billing""",
             (date_from, date_to),
@@ -141,14 +144,14 @@ def totals_by_model(date_from: str, date_to: str) -> list[dict]:
     """期間内のモデル別・課金種別合計（summary 用）。"""
     with connect() as conn:
         rows = conn.execute(
-            """SELECT model, billing,
+            f"""SELECT model, billing,
                       SUM(input_tokens) AS input_tokens,
                       SUM(output_tokens) AS output_tokens,
                       SUM(cache_read_tokens) AS cache_read_tokens,
                       SUM(cache_write_tokens) AS cache_write_tokens,
                       COUNT(*) AS records
                FROM usage_records
-               WHERE substr(occurred_at, 1, 10) BETWEEN ? AND ?
+               WHERE {_DAY_EXPR} BETWEEN ? AND ?
                GROUP BY model, billing
                ORDER BY model, billing""",
             (date_from, date_to),

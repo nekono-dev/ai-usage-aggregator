@@ -133,6 +133,7 @@ curl -X POST -H "Authorization: Bearer $APP_API_KEY" -H 'Content-Type: applicati
 ### GET /v1/report?from=YYYY-MM-DD&to=YYYY-MM-DD&group_by=day|model|agent
 
 期間内の集計（トークン内訳合計 + 概算コストUSD）を返します。
+日付は日本時間の暦日（0時区切り）です。
 `from` / `to` を省略すると直近30日、`group_by` の既定は `day` です。
 
 ```bash
@@ -197,7 +198,7 @@ cache_read / cache_write、USD/1Mトークン）で計算します。単価表�
 - 毎回、直近 `PROVIDER_SYNC_DAYS`（既定35日）を取り直して upsert します。
   公式コストは約24時間遅れて確定し、約30日遡って改訂されるためです
 - 日付はプロバイダのバケット（UTC の暦日）です。ローカルログ計測
-  （ローカル日付）とは最大で半日ほどずれます
+  （日本時間の暦日）とは9時間ずれます
 - 同期状態は `GET /v1/admin/status` の `provider_sync` で確認できます。
   キー自体はどのレスポンスにも含まれません
 

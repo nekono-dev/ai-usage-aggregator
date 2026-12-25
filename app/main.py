@@ -36,7 +36,7 @@ import secrets
 import sqlite3
 import time
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
@@ -60,6 +60,8 @@ APP_VERSION = os.environ.get("APP_VERSION", "unknown")
 # updater サイドカーとの制御ファイル受け渡し用ディレクトリ
 CONTROL_DIR = Path(os.environ.get("CONTROL_DIR", "/control"))
 STARTED_AT = time.time()
+# ローカルログ計測の「1日」の区切り（store._DAY_EXPR と合わせる）
+JST = timezone(timedelta(hours=9))
 REQUEST_TTL_SEC = 600  # 更新リクエストの有効期限（updater 側と合わせる）
 
 _LAST_COLLECT: dict = {"at": None, "result": None}
@@ -238,7 +240,7 @@ def report(date_from: str | None = Query(default=None, alias="from"),
            date_to: str | None = Query(default=None, alias="to"),
            group_by: str = Query(default="day",
                                  pattern="^(day|model|agent|day_model)$")) -> dict:
-    today = date.today()
+    today = datetime.now(JST).date()
     d_to = date_to or today.isoformat()
     d_from = date_from or (today - timedelta(days=29)).isoformat()
 
@@ -283,7 +285,7 @@ def report(date_from: str | None = Query(default=None, alias="from"),
 
 @app.get("/v1/summary", dependencies=[Depends(require_api_key)])
 def summary() -> dict:
-    today = date.today()
+    today = datetime.now(JST).date()
 
     def window(days: int) -> dict:
         d_from = (today - timedelta(days=days - 1)).isoformat()
