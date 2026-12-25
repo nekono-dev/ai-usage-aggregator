@@ -3,13 +3,28 @@
 AI使用量レポートの描画専用 Web アプリ（Node.js、依存パッケージなし）。
 データは持たず、リクエストのたびに aggregator API から取得して描画する。
 
-- `GET /` または `GET /usage.html` — 週次・月次グラフの HTML
+- `GET /` または `GET /index.html` — 週次・月次グラフの画面。旧 URL の
+  `GET /usage.html` も同じ画面を返す
+- `GET /api/report` — 画面が使うデータ（JSON）
 - `GET /usage_tables.md` — 日次表（Markdown）
 
-描画仕様の正は `report/usage_charts.py`（Python 版）で、出力が
-バイト単位で一致することをフィクスチャ比較とローカル e2e で検証済み。
+画面はページを読み直さずに動く（SPA）。枠を表示してから `/api/report` を
+取得し、ブラウザ側の `render.mjs` でグラフ部分だけを差し替える。表示中は
+5分ごと、または「更新」ボタンで取り直す。見出しの下のデータ時点は、app が
+最後にログを収集した時刻。
+
+ホーム画面に追加してアプリとして使える（PWA）。通信できないときは、端末に
+保存した前回のデータを表示する。追加には HTTPS での公開が必要。
+
+すべて `/` 直下のパスで配るため、公開時はサブドメインのルートを割り当て、
+Cloudflare Tunnel の公開先の Path は空欄にする（パス配下での公開には非対応）。
+
+描画仕様の正は `report/usage_charts.py`（Python 版）で、その出力と
+`buildHtml` / `buildTables` の出力をバイト単位で一致させる（Web アプリ版の枠
+`buildShell` は対象外）。
 データ取得は `group_by=day_model` の1リクエスト（日次表の対象日が
-取得範囲外のときだけ追加で1リクエスト）。
+取得範囲外のときだけ追加で1リクエスト）と、データ時点を得るための
+`/v1/admin/status` の1リクエスト。
 
 ## 環境変数
 

@@ -767,11 +767,7 @@ function relayoutBars() {
     placeLabels(r, pct);
   });
 }
-relayoutBars();
 window.addEventListener('resize', relayoutBars);
-document.querySelectorAll('input[name="period"]').forEach(function (inp) {
-  inp.addEventListener('change', relayoutBars);
-});
 var trendSel = '__all__';
 var curMetric = 'tokens';
 function showTrend() {
@@ -782,45 +778,44 @@ function showTrend() {
     b.classList.toggle('active', b.getAttribute('data-tchip') === trendSel);
   });
 }
-document.querySelectorAll('[data-tchip]').forEach(function (b) {
-  b.addEventListener('click', function () {
-    trendSel = b.getAttribute('data-tchip');
-    showTrend();
+function showMetric() {
+  document.querySelectorAll('[data-metric]').forEach(function (b) {
+    b.classList.toggle('active', b.getAttribute('data-metric') === curMetric);
   });
-});
-document.querySelectorAll('[data-metric]').forEach(function (btn) {
-  btn.addEventListener('click', function () {
-    var key = btn.getAttribute('data-metric');
-    curMetric = key;
-    document.querySelectorAll('[data-metric]').forEach(function (b) {
-      b.classList.toggle('active', b === btn);
+  ['pie', 'line', 'total', 'bars'].forEach(function (name) {
+    document.querySelectorAll('[data-' + name + ']').forEach(function (el) {
+      el.hidden = el.getAttribute('data-' + name) !== curMetric;
     });
-    document.querySelectorAll('[data-pie]').forEach(function (p) {
-      p.hidden = p.getAttribute('data-pie') !== key;
-    });
-    document.querySelectorAll('[data-line]').forEach(function (p) {
-      p.hidden = p.getAttribute('data-line') !== key;
-    });
-    document.querySelectorAll('[data-total]').forEach(function (s) {
-      s.hidden = s.getAttribute('data-total') !== key;
-    });
-    document.querySelectorAll('[data-bars]').forEach(function (p) {
-      p.hidden = p.getAttribute('data-bars') !== key;
-    });
-    showTrend();
-    relayoutBars();
   });
+  showTrend();
+  relayoutBars();
+}
+// グラフ部分を差し替えても効くよう、イベントは document で一度だけ受ける
+document.addEventListener('change', function (e) {
+  if (e.target.name === 'period') relayoutBars();
 });
-document.querySelectorAll('.up-head').forEach(function (h) {
-  h.addEventListener('click', function () {
+document.addEventListener('click', function (e) {
+  var chip = e.target.closest('[data-tchip]');
+  if (chip) {
+    trendSel = chip.getAttribute('data-tchip');
+    showTrend();
+    return;
+  }
+  var btn = e.target.closest('[data-metric]');
+  if (btn) {
+    curMetric = btn.getAttribute('data-metric');
+    showMetric();
+    return;
+  }
+  var h = e.target.closest('.up-head');
+  if (h) {
     var item = h.closest('.up-item');
-    var wrap = h.closest('[data-uprice]');
     var was = item.classList.contains('open');
-    wrap.querySelectorAll('.up-item').forEach(function (x) {
+    h.closest('[data-uprice]').querySelectorAll('.up-item').forEach(function (x) {
       x.classList.remove('open');
     });
     if (!was) item.classList.add('open');
-  });
+  }
 });
 (function () {
   var ORDER_KEY = 'usage-report-chart-order';
@@ -843,28 +838,36 @@ document.querySelectorAll('.up-head').forEach(function (h) {
       return merged.indexOf(a.getAttribute('data-key')) - merged.indexOf(b.getAttribute('data-key'));
     }).forEach(function (el) { panel.appendChild(el); });
   }
-  var saved = null;
-  try { saved = JSON.parse(localStorage.getItem(ORDER_KEY)); } catch (e) {}
-  if (Array.isArray(saved)) {
-    document.querySelectorAll('.panel').forEach(function (p) { applyOrderTo(p, saved); });
-  }
+  // グラフ部分を描いた直後に呼ぶ。並び順と選択中の表示を反映する
+  window.applyReportState = function () {
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(ORDER_KEY)); } catch (e) {}
+    if (Array.isArray(saved)) {
+      document.querySelectorAll('.panel').forEach(function (p) { applyOrderTo(p, saved); });
+    }
+    // 選択中のモデルが新しいデータに無ければトータルへ戻す
+    var exists = Array.prototype.some.call(document.querySelectorAll('[data-tchip]'),
+      function (b) { return b.getAttribute('data-tchip') === trendSel; });
+    if (!exists) trendSel = '__all__';
+    showMetric();
+  };
   var drag = null;
-  document.querySelectorAll('.drag-handle').forEach(function (h) {
-    h.addEventListener('pointerdown', function (e) {
-      e.preventDefault();
-      var item = h.closest('[data-key]');
-      var panel = item.parentElement;
-      var rect = item.getBoundingClientRect();
-      var slot = document.createElement('div');
-      slot.className = 'drag-slot seg';
-      slot.style.height = rect.height + 'px';
-      panel.insertBefore(slot, item);
-      item.classList.add('drag-float');
-      item.style.width = rect.width + 'px';
-      item.style.left = rect.left + 'px';
-      item.style.top = rect.top + 'px';
-      drag = { item: item, panel: panel, slot: slot, offsetY: e.clientY - rect.top };
-    });
+  document.addEventListener('pointerdown', function (e) {
+    var h = e.target.closest('.drag-handle');
+    if (!h) return;
+    e.preventDefault();
+    var item = h.closest('[data-key]');
+    var panel = item.parentElement;
+    var rect = item.getBoundingClientRect();
+    var slot = document.createElement('div');
+    slot.className = 'drag-slot seg';
+    slot.style.height = rect.height + 'px';
+    panel.insertBefore(slot, item);
+    item.classList.add('drag-float');
+    item.style.width = rect.width + 'px';
+    item.style.left = rect.left + 'px';
+    item.style.top = rect.top + 'px';
+    drag = { item: item, panel: panel, slot: slot, offsetY: e.clientY - rect.top };
   });
   document.addEventListener('pointermove', function (e) {
     if (!drag) return;
@@ -896,6 +899,7 @@ document.querySelectorAll('.up-head').forEach(function (h) {
   }
   document.addEventListener('pointerup', finish);
   document.addEventListener('pointercancel', finish);
+  window.applyReportState();
 })();
 </script>"""
 
@@ -959,7 +963,26 @@ def pie_chart(window: dict, color_of: dict, value_key: str = "total_tokens") -> 
             f'<div style="font-size:12px;line-height:1.35;min-width:0">{"".join(legend)}</div></div>')
 
 
-def build_html(body: dict, today: datetime) -> str:
+def fetch_collected_at() -> str | None:
+    """ログの最終収集時刻（ISO8601）。API から直接取れないときは None。"""
+    if not os.environ.get("AGGREGATOR_API_KEY"):
+        return None
+    try:
+        return _http_get("/v1/admin/status")["collector"]["last_collect"]["at"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as err:
+        print(f"最終収集時刻の取得に失敗: {type(err).__name__}", file=sys.stderr)
+        return None
+
+
+def as_of_line(collected_at: str | None, last_day: str) -> str:
+    """データ時点の行。last_day はグラフの集計対象の末日。"""
+    at = "不明"
+    if collected_at:
+        at = datetime.fromisoformat(collected_at).astimezone(JST).strftime("%Y-%m-%d %H:%M JST")
+    return f"<p>データ時点: {at}（ログの最終収集）。グラフは {last_day} 分までの集計。</p>"
+
+
+def build_html(body: dict, today: datetime, collected_at: str | None = None) -> str:
     color_of = assign_colors(body)
     series = trend_series(body)
     panels = []
@@ -1082,6 +1105,7 @@ body{{background:#121212;color:#e8e8e8}}
 </head><body>
 <h1>AI利用量</h1>
 <p>金額は API 換算の参考値。</p>
+{as_of_line(collected_at, body['last_30d']['to'])}
 <div class="tabs">
 <input type="radio" name="period" id="tab-weekly" checked>
 <input type="radio" name="period" id="tab-monthly">
@@ -1120,12 +1144,16 @@ def main() -> int:
     mf, mt = dates["month"][0].isoformat(), dates["month"][1].isoformat()
 
     body = daily = None
+    # 取得済み JSON を渡された場合は、その時点が分からないため「不明」とする
+    collected_at = None
     if args.weekly_json and args.monthly_json:
         body = {"last_7d": _window(json.loads(Path(args.weekly_json).read_text()), wf, wt),
                 "last_30d": _window(json.loads(Path(args.monthly_json).read_text()), mf, mt)}
     if args.daily_json:
         daily = json.loads(Path(args.daily_json).read_text())
     if body is None or daily is None:
+        if body is None:
+            collected_at = fetch_collected_at()
         fetched_body, fetched_daily = fetch_all(daily_date, dates["week"], dates["month"])
         body = body if body is not None else fetched_body
         daily = daily if daily is not None else fetched_daily
@@ -1140,7 +1168,7 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     tables = build_tables(daily, daily_date)
     (out_dir / "usage_tables.md").write_text(tables + "\n")
-    (out_dir / "usage.html").write_text(build_html(body, now))
+    (out_dir / "usage.html").write_text(build_html(body, now, collected_at))
     print(tables)
     return 0
 
