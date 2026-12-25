@@ -432,12 +432,23 @@ def admin_status() -> dict:
 
 
 @app.post("/v1/admin/collect", dependencies=_ADMIN)
-def admin_collect() -> dict:
+def admin_collect(max_age_sec: float = Query(default=0, ge=0)) -> dict:
+    """ログ収集を即時実行する。
+
+    max_age_sec を指定すると、前回の収集からその秒数が経っていないとき、
+    または別の収集が実行中のときは、待たずに collected: null を返す
+    （画面が短い間隔で呼んでも負荷が増えすぎないようにするため）。
+    """
     if not collector.configured_dirs():
         raise HTTPException(status_code=400, detail="LOG_DIRS が未設定です")
-    result = collector.collect_once()
-    _LAST_COLLECT.update(at=datetime.now(timezone.utc).isoformat(), result=result)
-    return {"collected": result}
+    result = None
+    last = _LAST_COLLECT["at"]
+    age = (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds() if last else None
+    if age is None or not 0 <= age < max_age_sec:
+        result = collector.collect_once(wait=max_age_sec == 0)
+        if result is not None:
+            _LAST_COLLECT.update(at=datetime.now(timezone.utc).isoformat(), result=result)
+    return {"collected": result, "at": _LAST_COLLECT["at"]}
 
 
 @app.post("/v1/admin/sync", dependencies=_ADMIN)

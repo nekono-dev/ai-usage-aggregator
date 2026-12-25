@@ -49,22 +49,44 @@ function dateRange(from, to) {
   return out;
 }
 
-// リアルタイム表示用に、直近24時間を1分ごと・モデル別で取る。
+// リアルタイム表示用に、直近 hours 時間を1分ごと・モデル別で取る。
 // 取れなくても週次・月次は出せるよう、失敗時は null を返す。
-export async function fetchTimeline(baseUrl, apiKey) {
+export async function fetchTimeline(baseUrl, apiKey, hours = 24) {
   const base = baseUrl.replace(/\/+$/, "");
   try {
-    const res = await fetch(`${base}/v1/timeline?hours=24&bucket_minutes=1`, {
+    const res = await fetch(`${base}/v1/timeline?hours=${hours}&bucket_minutes=1`, {
       headers: { Authorization: `Bearer ${apiKey}` },
     });
     requestCount += 1;
     if (!res.ok) throw new Error(`aggregator API ${res.status}`);
-    const { now, rows } = await res.json();
-    return { now, rows };
+    const { now, from, rows } = await res.json();
+    return { now, from, rows };
   } catch (err) {
     console.error("直近の利用の取得に失敗:", err.message);
     return null;
   }
+}
+
+// 短い間隔の更新用。ログを収集させてから、直近1時間分だけを取る。
+// 収集に失敗しても、すでに集計済みの分は返す（collectedAt は null）。
+export async function fetchRecent(baseUrl, apiKey) {
+  const base = baseUrl.replace(/\/+$/, "");
+  let collectedAt = null;
+  try {
+    // 複数の画面から呼ばれても、収集は 0.5 秒に1回までに抑える
+    const res = await fetch(`${base}/v1/admin/collect?max_age_sec=0.5`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    requestCount += 1;
+    if (!res.ok) throw new Error(`aggregator API ${res.status}`);
+    collectedAt = (await res.json()).at ?? null;
+  } catch (err) {
+    console.error("ログ収集の依頼に失敗:", err.message);
+  }
+  const timeline = await fetchTimeline(base, apiKey, 1);
+  if (!timeline) throw new Error("直近の利用を取得できません");
+  return { collectedAt, timeline };
 }
 
 export async function fetchLive(baseUrl, apiKey, now = new Date()) {
