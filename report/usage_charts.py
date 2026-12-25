@@ -5,7 +5,7 @@
 - usage_tables.md: 日次テーブル（Markdown、ベンダ別、モデル行は実測に
   現れたものだけ）
 - usage.html: 週次・月次のモデル別推移の折れ線グラフ（モデル切替、
-  前週／前月との比較）、モデル別棒グラフ、日次推移の積み上げ面グラフ
+  前週／前月との比較）とモデル別棒グラフ（同じ枠の中）、日次推移の積み上げ面グラフ
   （範囲内の累積、Claude / Codex / トータル）と利用割合の円グラフ。
   ブロックはドラッグで並び替えでき、順序は localStorage に保存される
 
@@ -291,8 +291,8 @@ def _bar_rows(ms: list[dict], vkey: str, color_of: dict) -> str:
     return "".join(parts)
 
 
-def model_chart(window: dict, color_of: dict) -> str:
-    """モデル別グラフ。ベンダの区切りを置かず、全モデルを同列に並べる。
+def model_bars(window: dict, color_of: dict) -> str:
+    """モデル別の横棒（題目＋中身。枠は呼び出し側が付ける）。ベンダの区切りを置かず、全モデルを同列に並べる。
     表示順は Claude → Codex → Other（グループ内は指標の降順）で、
     ベンダをまたいだ数値順の並び替えはしない。利用量／金額の
     2バリアントを指標切替で切り替える（円・折れ線と同じ方式、data-bars）。
@@ -313,11 +313,10 @@ def model_chart(window: dict, color_of: dict) -> str:
                         f'{_bar_rows(ms, vkey, color_of) if ms else ""}</div>')
     if not has_any:
         return ""
-    return (f'<div class="chart seg" data-key="models"><span class="drag-handle">⠿</span>'
-            f'<div class="pie-title">モデル別'
+    return (f'<div class="pie-title">モデル別'
             f'<span data-total="tokens">利用量</span>'
             f'<span data-total="cost" hidden>金額</span></div>'
-            f'{"".join(variants)}</div>')
+            f'{"".join(variants)}')
 
 
 # 単価表は ai-usage-aggregator の app/prices.py と同一に保つ。API は
@@ -662,13 +661,14 @@ def _trend_values(per_day: dict, dates: list, sel_id: str, vkey: str) -> list:
     return out
 
 
-def trend_chart(body: dict, window: dict, series: list[dict]) -> str:
+def trend_chart(body: dict, window: dict, series: list[dict], bars: str = "") -> str:
     """モデル別推移の折れ線グラフ（前週／前月との比較）。
 
     ブロック内のチップ（横スクロール）で系列を切り替える。実線が
     当期間、破線が前期間（同じ日数だけ前）で、凡例は置かない。
     系列×指標の SVG を全て描画しておき、表示切替は JS が行う
     （data-tsvg）。前期間に実測が無い系列は破線を描かない。
+    bars は折れ線の下に続けて置く、期間合計のモデル別の横棒。
     """
     per_day = body.get("by_day_models") or {}
     cur_dates = [d["date"] for d in window.get("by_day") or []]
@@ -739,7 +739,8 @@ def trend_chart(body: dict, window: dict, series: list[dict]) -> str:
             f'<div class="pie-title">モデル別推移'
             f'（<span data-total="tokens">利用量</span>'
             f'<span data-total="cost" hidden>金額</span>）</div>'
-            f'<div class="model-scroll">{chips}</div>{"".join(variants)}</div>')
+            f'<div class="model-scroll">{chips}</div>{"".join(variants)}'
+            f'<div data-tdetail style="margin-top:10px">{bars}</div></div>')
 
 
 SORT_SCRIPT = """<script>
@@ -993,12 +994,14 @@ def build_html(body: dict, today: datetime, collected_at: str | None = None) -> 
                                       ("last_30d", "月次", "monthly")):
         w = body[key]
         parts = [f"<h2>{period_label}: {w['from']}〜{w['to']}</h2>"]
-        tc = trend_chart(body, w, series)
+        bars = model_bars(w, color_of)
+        tc = trend_chart(body, w, series, bars)
         if tc:
             parts.append(tc)
-        mc = model_chart(w, color_of)
-        if mc:
-            parts.append(mc)
+        elif bars:
+            # 日別の実測が無く折れ線を描けないときは、横棒だけを単独で置く
+            parts.append(f'<div class="chart seg" data-key="models">'
+                         f'<span class="drag-handle">⠿</span>{bars}</div>')
         up = unit_price_chart(w, color_of)
         if up:
             parts.append(up)

@@ -39,6 +39,8 @@ const STATIC = new Map([
   ["/usage.html", [HTML, shell]], // 旧 URL。既存のブックマーク向け
   ["/render.mjs", [JS, read("./render.mjs")]],
   ["/realtime.mjs", [JS, read("./realtime.mjs")]],
+  ["/scrub.mjs", [JS, read("./scrub.mjs")]],
+  ["/trend.mjs", [JS, read("./trend.mjs")]],
   ["/app.mjs", [JS, read("./public/app.mjs")]],
   ["/sw.js", [JS, read("./public/sw.js")]],
   [

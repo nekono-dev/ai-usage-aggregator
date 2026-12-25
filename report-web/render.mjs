@@ -269,7 +269,9 @@ export function barRows(ms, vkey, colorOf) {
   return parts.join("");
 }
 
-export function modelChart(window, colorOf) {
+// モデル別の横棒（題目＋利用量／金額の2種類）。label は題目の前に付ける
+// 対象の説明で、省くと期間の合計。利用が無ければ空文字
+export function modelBars(window, colorOf, label = "") {
   const variants = [];
   let hasAny = false;
   for (const [key, vkey] of [
@@ -290,11 +292,10 @@ export function modelChart(window, colorOf) {
   }
   if (!hasAny) return "";
   return (
-    `<div class="chart seg" data-key="models"><span class="drag-handle">⠿</span>` +
-    `<div class="pie-title">モデル別` +
+    `<div class="pie-title">${label}モデル別` +
     `<span data-total="tokens">利用量</span>` +
     `<span data-total="cost" hidden>金額</span></div>` +
-    `${variants.join("")}</div>`
+    variants.join("")
   );
 }
 
@@ -693,19 +694,18 @@ function trendValues(perDay, dates, selId, vkey) {
   return out;
 }
 
-export function trendChart(body, window, series) {
+// 折れ線の描画領域（全体の幅・高さと、左右上下の余白）
+export const TREND_BOX = { W: 620.0, H: 232.0, L: 52.0, R: 10.0, T: 8.0, B: 24.0 };
+
+// bars は折れ線の下に続けて置く、期間合計のモデル別の横棒
+export function trendChart(body, window, series, bars = "") {
   const perDay = body.by_day_models || {};
   const curDates = (window.by_day || []).map((d) => d.date);
   if (!Object.keys(perDay).length || !series.length || !curDates.length) return "";
   const n = curDates.length;
   const prevDates = [];
   for (let i = 0; i < n; i++) prevDates.push(addDaysISO(curDates[0], -(n - i)));
-  const W = 620.0;
-  const H = 232.0;
-  const L = 52.0;
-  const R = 10.0;
-  const T = 8.0;
-  const B = 24.0;
+  const { W, H, L, R, T, B } = TREND_BOX;
   const iw = W - L - R;
   const ih = H - T - B;
 
@@ -787,7 +787,8 @@ export function trendChart(body, window, series) {
     `<div class="pie-title">モデル別推移` +
     `（<span data-total="tokens">利用量</span>` +
     `<span data-total="cost" hidden>金額</span>）</div>` +
-    `<div class="model-scroll">${chips}</div>${variants.join("")}</div>`
+    `<div class="model-scroll">${chips}</div>${variants.join("")}` +
+    `<div data-tdetail style="margin-top:10px">${bars}</div></div>`
   );
 }
 
@@ -1051,10 +1052,13 @@ export function buildPanels(body) {
   ]) {
     const w = body[key];
     const parts = [`<h2>${periodLabel}: ${w.from}〜${w.to}</h2>`];
-    const tc = trendChart(body, w, series);
+    const bars = modelBars(w, colorOf);
+    const tc = trendChart(body, w, series, bars);
     if (tc) parts.push(tc);
-    const mc = modelChart(w, colorOf);
-    if (mc) parts.push(mc);
+    // 日別の実測が無く折れ線を描けないときは、横棒だけを単独で置く
+    else if (bars) {
+      parts.push(`<div class="chart seg" data-key="models"><span class="drag-handle">⠿</span>${bars}</div>`);
+    }
     const up = unitPriceChart(w, colorOf);
     if (up) parts.push(up);
     const lc = lineChart(w);
@@ -1209,6 +1213,7 @@ const REALTIME_CSS = `#tab-realtime:checked ~ .panel-realtime{display:block}
 .rt-legend{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:12px;margin:0 0 6px}
 .rt-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
 .rt-svg{display:block;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+[data-tsvg] svg{cursor:pointer;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .rt-svg text{font-size:10px;fill:#666}
 .rt-svg line{stroke:#e5e5e5}
 .rt-svg .hit{fill:transparent;cursor:pointer}
