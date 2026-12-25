@@ -20,7 +20,7 @@ clone / fetch に認証は不要（URL は差し替え可能）。
   2. 自前クローンを fetch して対象 ref（main / develop / vX.Y.Z のみ）を
      チェックアウト。ブランチは pull --ff-only を試み、分岐していたら
      （履歴の書き換え等）origin の向き先へ reset --hard で自動追従する
-  3. DB をバックアップ（自動更新では失敗したら更新を中止する）
+  3. 稼働中のイメージに別名（:pre-update）を付けて残し、DB をバックアップ（自動更新では失敗したら更新を中止する）
   4. app と report-web のうち稼働中のものを docker compose build
      （GIT_COMMIT を埋め込み）→ up -d。
      compose はプロジェクトディレクトリを cwd にして実行し、ログ
@@ -376,6 +376,24 @@ def build_and_restart(project: str, commit: str,
     return start_and_check(project, names)
 
 
+def _backup_tag(image_name: str) -> str:
+    return f"{image_name.split('@')[0].split(':')[0]}:pre-update"
+
+
+def keep_images(services: dict[str, dict]) -> tuple[bool, str]:
+    """稼働中のイメージに別名を付けて残す。
+
+    Docker の設定によっては、同じ名前で新しくビルドした時点で古い
+    イメージが消えるため、ロールバック用に名前を付けておく必要がある。
+    """
+    for s in services.values():
+        code, out = run(["docker", "tag", s["image_id"],
+                         _backup_tag(s["image_name"])], timeout=60)
+        if code != 0:
+            return False, out
+    return True, ""
+
+
 def rollback(project: str, commit: str,
              services: dict[str, dict]) -> tuple[bool, str]:
     """更新前のコミットとイメージに戻して起動し直す。"""
@@ -383,8 +401,8 @@ def rollback(project: str, commit: str,
     if code != 0:
         return False, f"checkout failed: {out}"
     for s in services.values():
-        code, out = run(["docker", "tag", s["image_id"], s["image_name"]],
-                        timeout=60)
+        code, out = run(["docker", "tag", _backup_tag(s["image_name"]),
+                         s["image_name"]], timeout=60)
         if code != 0:
             return False, f"image restore failed: {out}"
     return start_and_check(project, list(services))
@@ -453,14 +471,21 @@ def process_request(req: dict, auto: bool = False) -> None:
         set_status(request_id, "failed", ref=ref, detail=f"config failed: {out}")
         return
     services = {k: v for k, v in services.items() if k in out.split()}
-    ok, detail = backup_db(project)
-    if not ok:
-        log(f"backup failed: {detail}")
-        # 手動更新は、壊れた app を直すためのこともあるので続行する
+    # 戻すための準備。自動更新では、どちらかに失敗したら更新しない。
+    # 手動更新は、壊れた app を直すためのこともあるので続行する
+    kept, keep_detail = keep_images(services)
+    saved, save_detail = backup_db(project)
+    problems = []
+    if not kept:
+        problems.append(f"could not keep current images: {keep_detail}")
+    if not saved:
+        problems.append(f"backup failed: {save_detail}")
+    if problems:
+        log("; ".join(problems))
         if auto:
             git("checkout", prev)
             set_status(request_id, "failed", ref=ref,
-                       detail=f"backup failed: {detail}",
+                       detail="; ".join(problems),
                        from_version=prev, to_version=prev)
             return
     ok, detail = build_and_restart(project, new[:12], list(services))
@@ -468,6 +493,12 @@ def process_request(req: dict, auto: bool = False) -> None:
         extra = {"detail": note} if note else {}
         set_status(request_id, "done", ref=ref,
                    from_version=prev, to_version=new, **extra)
+        return
+    if not kept:
+        # 前回の更新で残した別名は今の版ではないため、戻し先に使わない
+        set_status(request_id, "failed", ref=ref,
+                   detail=f"{detail}; cannot roll back: {keep_detail}",
+                   from_version=prev, to_version=new)
         return
     log(f"update failed ({detail}); rolling back to {prev}")
     ok2, detail2 = rollback(project, prev, services)
@@ -522,6 +553,13 @@ def main() -> int:
     if not ok_clone:
         log(f"initial clone skipped/failed: {clone_detail} "
             "(will retry on update request)")
+    # 自動更新の途中で updater が止まっていた場合、結果を実行中のまま残さない
+    # （手動のリクエストはファイルが残っているので、この後やり直される）
+    last = read_json(STATUS_FILE) or {}
+    if last.get("state") == "running" and \
+            str(last.get("request_id", "")).startswith("auto-"):
+        set_status(last["request_id"], "failed", ref=last.get("ref"),
+                   detail="interrupted by updater restart")
     next_auto_check = 0.0
     while True:
         try:
