@@ -215,7 +215,8 @@ export function buildTables(daily, dailyDate) {
 
 // ---------- グラフ ----------
 
-export function assignColors(body) {
+// later は body に現れないモデルの追加分。既存の割当はずらさない
+export function assignColors(body, later = []) {
   const colorOf = {};
   const counters = {};
   function add(raw) {
@@ -242,10 +243,11 @@ export function assignColors(body) {
     }
   }
   for (const raw of [...extra].sort()) add(raw);
+  for (const raw of [...later].sort()) add(raw);
   return colorOf;
 }
 
-function barRows(ms, vkey, colorOf) {
+export function barRows(ms, vkey, colorOf) {
   const maxV0 = ms.length ? Math.max(...ms.map((m) => m[vkey])) : 0;
   const maxV = maxV0 || 1;
   const parts = ['<div class="rows">'];
@@ -1033,7 +1035,7 @@ export function asOfLine(collectedAt, lastDay) {
     const jst = new Date(t.getTime() + 9 * 3600 * 1000);
     at = `${jst.toISOString().slice(0, 16).replace("T", " ")} JST`;
   }
-  return `<p>データ時点: ${at}（ログの最終収集）。グラフは ${lastDay} 分までの集計。</p>`;
+  return `<p>データ時点: ${at}（ログの最終収集）。週次・月次は ${lastDay} 分までの集計。</p>`;
 }
 
 // 週次・月次のグラフ部分。ブラウザ側（public/app.mjs）からも使う
@@ -1069,7 +1071,7 @@ export function buildPanels(body) {
 }
 
 // ページ全体の枠。head / tail は Web アプリ版だけが使う追加分
-function page({ title, asOf, panels, head = "", tail = "" }) {
+function page({ title, asOf, panels, head = "", tail = "", realtime = false }) {
   return `<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <title>${title}</title>
@@ -1168,10 +1170,10 @@ body{background:#121212;color:#e8e8e8}
 <p>金額は API 換算の参考値。</p>
 ${asOf}
 <div class="tabs">
-<input type="radio" name="period" id="tab-weekly" checked>
+${realtime ? `<input type="radio" name="period" id="tab-realtime" checked>\n` : ""}<input type="radio" name="period" id="tab-weekly"${realtime ? "" : " checked"}>
 <input type="radio" name="period" id="tab-monthly">
 <div class="controls">
-<div class="tab-labels"><label for="tab-weekly">週次</label><label for="tab-monthly">月次</label></div>
+<div class="tab-labels">${realtime ? `<label for="tab-realtime">リアルタイム</label>` : ""}<label for="tab-weekly">週次</label><label for="tab-monthly">月次</label></div>
 <div class="metric-btns"><button type="button" data-metric="tokens" class="active">利用量</button><button type="button" data-metric="cost">金額</button></div>
 </div>
 ${panels}
@@ -1189,10 +1191,48 @@ export function buildHtml(body, titleDate, collectedAt = null) {
   });
 }
 
+// リアルタイム表示（realtime.mjs）の見た目。Web アプリ版だけが使う
+const REALTIME_CSS = `#tab-realtime:checked ~ .panel-realtime{display:block}
+#tab-realtime:checked ~ .controls label[for='tab-realtime']{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
+.rt-ranges{display:flex;gap:6px;margin:0 0 10px}
+.rt-ranges button{flex:0 1 auto;padding:5px 11px;border:1px solid #ccc;border-radius:999px;background:transparent;color:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.rt-ranges button.active{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
+.rt-kpis{display:flex;gap:8px}
+.rt-kpis > div{flex:1;border:1px solid #ddd;border-radius:8px;padding:7px 10px;min-width:0}
+.rt-kpis small{display:block;font-size:11px;color:#666}
+.rt-kpis strong{font-size:20px;white-space:nowrap}
+.rt-legend{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:12px;margin:0 0 6px}
+.rt-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+.rt-svg{display:block;touch-action:manipulation}
+.rt-svg text{font-size:10px;fill:#666}
+.rt-svg line{stroke:#e5e5e5}
+.rt-svg .hit{fill:transparent;cursor:pointer}
+.rt-svg .sel{fill:#000;opacity:.09}
+.rt-note{font-size:12px;color:#666;margin:8px 0 0}
+@media (max-width:480px){
+body .tab-labels{gap:5px}
+body .tab-labels label,body .metric-btns button{padding:6px 10px}
+body .metric-btns{white-space:nowrap}
+body .metric-btns button{margin-left:4px}
+.rt-ranges{gap:4px}
+.rt-ranges button{padding:5px 9px}
+}
+@media (prefers-color-scheme:dark){
+#tab-realtime:checked ~ .controls label[for='tab-realtime'],.rt-ranges button.active{background:#fff;color:#000;border-color:#fff}
+.rt-ranges button{border-color:#555}
+.rt-kpis > div{border-color:#333;background:#1e1e1e}
+.rt-kpis small,.rt-note{color:#aaa}
+.rt-svg text{fill:#aaa}
+.rt-svg line{stroke:#383838}
+.rt-svg .sel{fill:#fff;opacity:.14}
+}
+`;
+
 // Web アプリ版の枠。データは public/app.mjs が /api/report から取って描く
 export function buildShell() {
   return page({
     title: "AI利用量",
+    realtime: true,
     // Cloudflare Access の内側でも読めるよう、manifest は Cookie 付きで取得させる
     head: `<meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
@@ -1204,7 +1244,7 @@ export function buildShell() {
 #status{display:flex;align-items:center;gap:10px;min-height:32px;font-size:13px}
 #status button{padding:4px 14px;border:1px solid #999;border-radius:999px;background:transparent;color:inherit;font-size:13px;cursor:pointer}
 #status button:disabled{opacity:.5}
-</style>
+${REALTIME_CSS}</style>
 `,
     asOf: `<div id="as-of"><p>データを読み込んでいます…</p></div>
 <div id="status"><button type="button" id="refresh">更新</button><span id="message" role="status"></span></div>

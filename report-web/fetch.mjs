@@ -49,6 +49,24 @@ function dateRange(from, to) {
   return out;
 }
 
+// リアルタイム表示用に、直近24時間を1分ごと・モデル別で取る。
+// 取れなくても週次・月次は出せるよう、失敗時は null を返す。
+export async function fetchTimeline(baseUrl, apiKey) {
+  const base = baseUrl.replace(/\/+$/, "");
+  try {
+    const res = await fetch(`${base}/v1/timeline?hours=24&bucket_minutes=1`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    requestCount += 1;
+    if (!res.ok) throw new Error(`aggregator API ${res.status}`);
+    const { now, rows } = await res.json();
+    return { now, rows };
+  } catch (err) {
+    console.error("直近の利用の取得に失敗:", err.message);
+    return null;
+  }
+}
+
 export async function fetchLive(baseUrl, apiKey, now = new Date()) {
   const base = baseUrl.replace(/\/+$/, "");
   const dates = reportDates(now);

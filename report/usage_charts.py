@@ -979,7 +979,7 @@ def as_of_line(collected_at: str | None, last_day: str) -> str:
     at = "不明"
     if collected_at:
         at = datetime.fromisoformat(collected_at).astimezone(JST).strftime("%Y-%m-%d %H:%M JST")
-    return f"<p>データ時点: {at}（ログの最終収集）。グラフは {last_day} 分までの集計。</p>"
+    return f"<p>データ時点: {at}（ログの最終収集）。週次・月次は {last_day} 分までの集計。</p>"
 
 
 def build_html(body: dict, today: datetime, collected_at: str | None = None) -> str:

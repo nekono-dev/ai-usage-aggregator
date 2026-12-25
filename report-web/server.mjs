@@ -2,7 +2,7 @@
 //
 // 画面の枠と部品（public/、render.mjs）を配り、データは /api/report で
 // 返す。データは持たず、リクエストのたびに aggregator API から取得する
-// （最大3リクエスト、fetch.mjs）。API キーはブラウザへ渡さない。
+// （最大4リクエスト、fetch.mjs）。API キーはブラウザへ渡さない。
 // 描画仕様の正は report/usage_charts.py で、同じデータに対する
 // buildHtml / buildTables の出力はバイト単位で一致させる。
 //
@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { buildShell, buildTables } from "./render.mjs";
-import { fetchLive } from "./fetch.mjs";
+import { fetchLive, fetchTimeline } from "./fetch.mjs";
 
 const baseUrl = process.env.AGGREGATOR_BASE_URL;
 const apiKey = process.env.AGGREGATOR_API_KEY;
@@ -37,6 +37,7 @@ const STATIC = new Map([
   ["/index.html", [HTML, shell]],
   ["/usage.html", [HTML, shell]], // 旧 URL。既存のブックマーク向け
   ["/render.mjs", [JS, read("./render.mjs")]],
+  ["/realtime.mjs", [JS, read("./realtime.mjs")]],
   ["/app.mjs", [JS, read("./public/app.mjs")]],
   ["/sw.js", [JS, read("./public/sw.js")]],
   [
@@ -70,10 +71,13 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   try {
-    const { body, daily, dailyDate, titleDate, collectedAt } =
-      await fetchLive(baseUrl, apiKey);
+    const [{ body, daily, dailyDate, titleDate, collectedAt }, timeline] =
+      await Promise.all([
+        fetchLive(baseUrl, apiKey),
+        path === "/api/report" ? fetchTimeline(baseUrl, apiKey) : null,
+      ]);
     if (path === "/api/report") {
-      send(200, "application/json", JSON.stringify({ body, titleDate, collectedAt }), "no-store");
+      send(200, "application/json", JSON.stringify({ body, titleDate, collectedAt, timeline }), "no-store");
     } else {
       // Python 版 main() のファイル出力に合わせ、末尾に "\n" を付ける
       send(200, "text/markdown; charset=utf-8", buildTables(daily, dailyDate) + "\n", "no-store");
