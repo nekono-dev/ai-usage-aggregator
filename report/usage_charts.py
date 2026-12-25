@@ -975,11 +975,14 @@ def fetch_collected_at() -> str | None:
 
 
 def as_of_line(collected_at: str | None, last_day: str) -> str:
-    """データ時点の行。last_day はグラフの集計対象の末日。"""
-    at = "不明"
+    """データ時点の行。last_day はグラフの集計対象の末日。
+
+    スマホで1行に収まるよう、年と説明は省く。
+    """
+    at = "時点不明"
     if collected_at:
-        at = datetime.fromisoformat(collected_at).astimezone(JST).strftime("%Y-%m-%d %H:%M JST")
-    return f"<p>データ時点: {at}（ログの最終収集）。週次・月次は {last_day} 分までの集計。</p>"
+        at = datetime.fromisoformat(collected_at).astimezone(JST).strftime("%m/%d %H:%M 時点")
+    return f"<p>{at}（週次・月次は {last_day[5:].replace('-', '/')} まで）</p>"
 
 
 def build_html(body: dict, today: datetime, collected_at: str | None = None) -> str:

@@ -1026,17 +1026,18 @@ export function pieChart(window, colorOf, valueKey = "total_tokens") {
 
 // build_html(body, today) 相当。today は Python 版では datetime で
 // タイトル日付（%Y-%m-%d）にのみ使うため、ここでは "YYYY-MM-DD" を受け取る。
-// データ時点の行。collectedAt は app が最後にログを収集した時刻（ISO8601、
+// データ時点の行。スマホで1行に収まるよう、年と説明は省く。collectedAt は app が最後にログを収集した時刻（ISO8601、
 // 不明なら null）、lastDay はグラフの集計対象の末日。
 // 画面では短い間隔の更新が分かるよう、withSeconds で秒まで出す
 export function asOfLine(collectedAt, lastDay, withSeconds = false) {
   const t = collectedAt ? new Date(collectedAt) : null;
-  let at = "不明";
+  let at = "時点不明";
   if (t && !Number.isNaN(t.getTime())) {
     const jst = new Date(t.getTime() + 9 * 3600 * 1000);
-    at = `${jst.toISOString().slice(0, withSeconds ? 19 : 16).replace("T", " ")} JST`;
+    const [date, time] = jst.toISOString().slice(5, withSeconds ? 19 : 16).split("T");
+    at = `${date.replace("-", "/")} ${time} 時点`;
   }
-  return `<p>データ時点: ${at}（ログの最終収集）。週次・月次は ${lastDay} 分までの集計。</p>`;
+  return `<p>${at}（週次・月次は ${lastDay.slice(5).replace("-", "/")} まで）</p>`;
 }
 
 // 週次・月次のグラフ部分。ブラウザ側（public/app.mjs）からも使う
@@ -1207,12 +1208,15 @@ const REALTIME_CSS = `#tab-realtime:checked ~ .panel-realtime{display:block}
 .rt-kpis strong{font-size:20px;white-space:nowrap}
 .rt-legend{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:12px;margin:0 0 6px}
 .rt-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
-.rt-svg{display:block;touch-action:manipulation}
+.rt-svg{display:block;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .rt-svg text{font-size:10px;fill:#666}
 .rt-svg line{stroke:#e5e5e5}
 .rt-svg .hit{fill:transparent;cursor:pointer}
 .rt-svg .sel{fill:#000;opacity:.09}
 .rt-note{font-size:12px;color:#666;margin:8px 0 0}
+@media (max-width:350px){
+body #as-of{font-size:12px}
+}
 @media (max-width:480px){
 body .tab-labels{gap:5px}
 body .tab-labels label,body .metric-btns button{padding:6px 10px}
@@ -1249,6 +1253,7 @@ export function buildShell() {
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <style>
+#as-of{font-size:13px}
 #status{display:flex;align-items:center;gap:10px;min-height:32px;font-size:13px}
 #status button{padding:4px 14px;border:1px solid #999;border-radius:999px;background:transparent;color:inherit;font-size:13px;cursor:pointer}
 #status button:disabled{opacity:.5}
