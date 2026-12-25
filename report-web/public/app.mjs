@@ -5,6 +5,7 @@
 // 週次・月次は前日までの集計なので、指定によらず1分ごとに取り直す。
 import { asOfLine, buildPanels } from "/render.mjs";
 import { mergeTimeline, mountRealtime, showRealtime } from "/realtime.mjs";
+import { applyTrend, mountTrend, trendPressed } from "/trend.mjs";
 
 const API = "/api/report";
 const DATA_CACHE = "report-data";
@@ -21,6 +22,7 @@ const asOf = document.getElementById("as-of");
 const message = document.getElementById("message");
 const button = document.getElementById("refresh");
 mountRealtime(tabs);
+mountTrend(tabs);
 const intervalInput = document.getElementById("interval");
 const realtimeTab = document.getElementById("tab-realtime");
 
@@ -42,11 +44,13 @@ function show(report) {
   // 週次・月次を先に置く。推移のモデルのボタンが無いうちに
   // applyReportState が動くと、復元した選択がトータルへ戻るため
   const body = JSON.stringify(report.body);
-  if (body !== shownBody) {
+  // グラフをなぞっている間は差し替えず、次の更新に回す
+  if (body !== shownBody && !trendPressed()) {
     const html = buildPanels(report.body);
     tabs.querySelectorAll(".panel:not(.panel-realtime)").forEach((p) => p.remove());
     tabs.insertAdjacentHTML("beforeend", html);
     window.applyReportState();
+    applyTrend(report.body);
     shownBody = body;
   }
   showRealtime(report);

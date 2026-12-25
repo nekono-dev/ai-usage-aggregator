@@ -3,6 +3,7 @@
 // 利用量／金額の切替は、ページ共通の操作スクリプト（data-line / data-bars /
 // data-total の表示切替）に任せる。
 import { GROUPS, assignColors, barRows, displayName, groupOf } from "./render.mjs";
+import { holdHeight, mountScrub, releaseHeight, setDetail } from "./scrub.mjs";
 
 // [時間, 棒の刻み（分）]。棒が36〜60本になるようにする
 export const RANGES = [[1, 1], [3, 5], [6, 10], [12, 20], [24, 30]];
@@ -204,9 +205,7 @@ let drawn = null; // 描いた内容の控え（変化が無ければ描き直�
 let pressing = false; // 押している間に描き直すとタップが途切れるため待つ
 let waiting = false;
 let shown = null; // いま画面に描かれているデータ（押している間の current より古いことがある）
-let scrub = null; // グラフを押してから離すまでの状態。active はなぞり始めたか
-let scrubbed = false; // なぞった直後の click を棒の選択として扱わないための印
-const SCRUB_PX = 4; // これより横に動いたら、タップではなくなぞる操作とみなす
+let scrubData = null; // なぞっている間に使う棒と色
 
 // .chart の内側の余白と枠（左右 13px ずつ）を引いた幅で描く
 const chartWidth = () => Math.max(panel.parentElement.clientWidth - 26, 240);
@@ -238,13 +237,11 @@ function moveSelection(delta) {
 
 // 指の位置の棒を選ぶ。触れているグラフを差し替えると操作が途切れるため、
 // 選択の目印と内訳だけを書き換える
-function selectAt(clientX) {
-  const svg = view.querySelector("[data-line]:not([hidden]) .rt-svg");
-  const first = svg?.querySelector("[data-rt-start]");
-  if (!first) return;
+function selectAt(svg, clientX) {
+  const first = svg.querySelector("[data-rt-start]");
   const slot = Number(first.getAttribute("width"));
   const left = svg.getBoundingClientRect().left + LEFT + Number(first.getAttribute("x"));
-  const { buckets, colorOf, minutes } = scrub.data;
+  const { buckets, colorOf, minutes } = scrubData;
   const i = Math.min(Math.max(Math.floor((clientX - left) / slot), 0), buckets.length - 1);
   if (buckets[i].start === selected) return;
   selected = buckets[i].start;
@@ -254,38 +251,8 @@ function selectAt(clientX) {
     for (const name of ["x", "width"]) mark.setAttribute(name, hit.getAttribute(name));
   });
   const box = view.querySelector(".rt-detail");
-  // 内訳の行数が減ってページが縮み、グラフが指の下で動くのを防ぐ
-  box.style.minHeight = `${box.offsetHeight}px`;
-  box.innerHTML = detail(buckets, selected, colorOf, minutes);
-  box.querySelectorAll("[data-total],[data-bars]").forEach((el) => {
-    el.hidden = (el.dataset.total ?? el.dataset.bars) !== window.curMetric;
-  });
-  window.relayoutBars();
-}
-
-function mountScrub() {
-  view.addEventListener("pointerdown", (e) => {
-    if (!e.isPrimary) return;
-    scrubbed = false;
-    if (e.button !== 0 || !e.target.closest(".rt-svg")) return;
-    scrub = { id: e.pointerId, x: e.clientX, y: e.clientY, active: false, data: null };
-  });
-  // グラフの外へ指がはみ出しても追えるよう window で受ける
-  window.addEventListener("pointermove", (e) => {
-    if (!scrub || e.pointerId !== scrub.id) return;
-    if (!scrub.active) {
-      const dx = Math.abs(e.clientX - scrub.x);
-      if (dx < SCRUB_PX || dx < Math.abs(e.clientY - scrub.y)) return;
-      scrub.active = scrubbed = true;
-      scrub.data = chartData(shown, hours);
-    }
-    selectAt(e.clientX);
-  });
-  for (const type of ["pointerup", "pointercancel"]) {
-    window.addEventListener(type, (e) => {
-      if (e.pointerId === scrub?.id) scrub = null;
-    });
-  }
+  holdHeight(box);
+  setDetail(box, detail(buckets, selected, colorOf, minutes));
 }
 
 // 枠と操作の列を置く。データが届く前に1回だけ呼ぶ
@@ -305,14 +272,18 @@ export function mountRealtime(tabs) {
     `<div class="rt-view"></div>`;
   view = panel.querySelector(".rt-view");
   tabs.append(panel);
-  mountScrub();
+  const gesture = mountScrub(view, ".rt-svg", {
+    start: () => { scrubData = chartData(shown, hours); },
+    move: selectAt,
+    end: () => releaseHeight(view.querySelector(".rt-detail")),
+  });
   panel.addEventListener("pointerdown", () => { pressing = true; });
   for (const type of ["pointerup", "pointercancel"]) {
     // click は指を離した少し後に届くため、それを待ってから描く
     window.addEventListener(type, () => {
       if (!pressing) return;
       setTimeout(() => {
-        if (scrub) return; // すぐに次の操作が始まっていれば、その終わりまで待つ
+        if (gesture.pressed()) return; // すぐに次の操作が始まっていれば、その終わりまで待つ
         pressing = false;
         if (waiting) redraw();
       }, 50);
@@ -330,7 +301,7 @@ export function mountRealtime(tabs) {
         // 保存できなくても表示は切り替える
       }
       draw();
-    } else if (bar && !scrubbed) {
+    } else if (bar && !gesture.dragged()) {
       const start = Number(bar.dataset.rtStart);
       selected = selected === start ? null : start; // もう一度押すと解除
       draw();

@@ -3,7 +3,7 @@
 // レポートのデータは app.mjs が別に保存するため、ここでは扱わない。
 const CACHE = "report-shell";
 const PAGE = "/index.html";
-const ASSETS = [PAGE, "/app.mjs", "/render.mjs", "/realtime.mjs", "/manifest.webmanifest", "/icon-192.png"];
+const ASSETS = [PAGE, "/app.mjs", "/render.mjs", "/realtime.mjs", "/scrub.mjs", "/trend.mjs", "/manifest.webmanifest", "/icon-192.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
