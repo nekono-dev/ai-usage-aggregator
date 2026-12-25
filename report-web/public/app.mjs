@@ -12,6 +12,7 @@ const RECENT_API = "/api/realtime";
 const FULL_SEC = 60; // 全体を取り直す最短の間隔。app の定期収集（既定1分）に合わせる
 const RETRY_SEC = 5; // 失敗したあと、取り直すまでの間隔
 const INTERVAL_KEY = "usage-report-refresh-sec";
+const VIEW_KEY = "usage-report-view"; // 最後に見ていたタブ・利用量／金額・推移のモデル
 const MIN_SEC = 1;
 const MAX_SEC = 3600;
 
@@ -38,14 +39,45 @@ function show(report) {
   shownReport = report;
   asOf.innerHTML = asOfLine(report.collectedAt, report.body.last_30d.to, true);
   document.title = `AI利用量 ${report.titleDate}`;
-  showRealtime(report);
+  // 週次・月次を先に置く。推移のモデルのボタンが無いうちに
+  // applyReportState が動くと、復元した選択がトータルへ戻るため
   const body = JSON.stringify(report.body);
-  if (body === shownBody) return;
-  const html = buildPanels(report.body);
-  tabs.querySelectorAll(".panel:not(.panel-realtime)").forEach((p) => p.remove());
-  tabs.insertAdjacentHTML("beforeend", html);
-  window.applyReportState();
-  shownBody = body;
+  if (body !== shownBody) {
+    const html = buildPanels(report.body);
+    tabs.querySelectorAll(".panel:not(.panel-realtime)").forEach((p) => p.remove());
+    tabs.insertAdjacentHTML("beforeend", html);
+    window.applyReportState();
+    shownBody = body;
+  }
+  showRealtime(report);
+}
+
+// 前回見ていた表示に戻す。curMetric / trendSel は render.mjs の
+// 操作スクリプトが持つ選択状態
+function restoreView() {
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(VIEW_KEY));
+  } catch {
+    // 読めない環境では既定の表示で始める
+  }
+  const tab = ["tab-realtime", "tab-weekly", "tab-monthly"].find((id) => id === saved?.tab);
+  if (tab) document.getElementById(tab).checked = true;
+  if (["tokens", "cost"].includes(saved?.metric)) window.curMetric = saved.metric;
+  if (typeof saved?.trend === "string") window.trendSel = saved.trend;
+  window.showMetric();
+}
+
+function saveView() {
+  const tab = document.querySelector('input[name="period"]:checked').id;
+  try {
+    localStorage.setItem(
+      VIEW_KEY,
+      JSON.stringify({ tab, metric: window.curMetric, trend: window.trendSel }),
+    );
+  } catch {
+    // 保存できなくても表示は切り替わる
+  }
 }
 
 async function request(url) {
@@ -167,6 +199,15 @@ intervalInput.addEventListener("change", () => {
   } catch {
     // 保存できなくても、開いている間は指定どおりに動く
   }
+});
+
+restoreView();
+document.addEventListener("change", (e) => {
+  if (e.target.name === "period") saveView();
+});
+// 選択状態を変える操作スクリプトの方が先に登録されているため、変更後の値が入る
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-metric],[data-tchip]")) saveView();
 });
 
 button.addEventListener("click", () => {

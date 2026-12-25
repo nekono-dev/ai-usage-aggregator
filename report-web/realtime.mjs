@@ -1,5 +1,5 @@
 // リアルタイム表示。直近 n 時間の利用を、モデル別の積み上げ棒で並べる。
-// 棒を選ぶと、その時間帯の内訳を「モデル別利用量」と同じ横棒で表示する。
+// 棒を押すか横になぞると、その時間帯の内訳を「モデル別利用量」と同じ横棒で表示する。
 // 利用量／金額の切替は、ページ共通の操作スクリプト（data-line / data-bars /
 // data-total の表示切替）に任せる。
 import { GROUPS, assignColors, barRows, displayName, groupOf } from "./render.mjs";
@@ -106,11 +106,13 @@ function barsSvg(buckets, models, colorOf, vkey, width, minutes, selected, now) 
     out.push(`<text x="${x.toFixed(2)}" y="${HEIGHT - 5}" text-anchor="middle">${hhmm(t)}</text>`);
   }
   out.push(`<svg x="${LEFT}" y="0" width="${plotW}" height="${HEIGHT}">`);
+  // 選択中の目印。指でなぞる間は、これだけを動かす（未選択なら幅0）
+  const hasSel = buckets.some((b) => b.start === selected);
+  out.push(
+    `<rect class="sel" x="${hasSel ? xOf(selected).toFixed(2) : 0}" y="${TOP}" width="${hasSel ? slot.toFixed(2) : 0}" height="${plotH}"/>`,
+  );
   buckets.forEach((b, i) => {
     const x = xOf(b.start);
-    if (b.start === selected) {
-      out.push(`<rect class="sel" x="${x.toFixed(2)}" y="${TOP}" width="${slot.toFixed(2)}" height="${plotH}"/>`);
-    }
     let y = base;
     const present = models.filter((m) => b.models.has(m));
     present.forEach((m, k) => {
@@ -134,7 +136,7 @@ function barsSvg(buckets, models, colorOf, vkey, width, minutes, selected, now) 
 
 function detail(buckets, selected, colorOf, minutes) {
   const b = buckets.find((x) => x.start === selected);
-  if (!b) return `<p class="rt-note">棒を選ぶと、その時間帯のモデル別の内訳を表示します。右端の薄い棒は集計の途中です。</p>`;
+  if (!b) return `<p class="rt-note">棒を押すか横になぞると、その時間帯のモデル別の内訳を表示します。右端の薄い棒は集計の途中です。</p>`;
   const title =
     `<div class="pie-title">${hhmm(b.start)}〜${hhmm(b.start + minutes * 60)} のモデル別` +
     `<span data-total="tokens">利用量</span><span data-total="cost" hidden>金額</span></div>`;
@@ -152,14 +154,22 @@ function detail(buckets, selected, colorOf, minutes) {
   );
 }
 
-export function buildRealtime(report, { hours, selected, width }) {
-  const { timeline } = report;
+// グラフと内訳の両方が使う、棒と色の組
+function chartData({ timeline, body }, hours) {
   const minutes = RANGES.find(([h]) => h === hours)[1];
-  const buckets = toBuckets(timeline, hours, minutes, 1);
-  const inRange = toBuckets(timeline, hours, 1);
   // 色は期間を変えても動かないよう、手持ちの全モデルで決める
   const all = [...new Set(timeline.rows.filter((r) => r.total_tokens > 0).map((r) => r.model))];
-  const colorOf = assignColors(report.body, all);
+  return {
+    minutes,
+    buckets: toBuckets(timeline, hours, minutes, 1),
+    colorOf: assignColors(body, all),
+  };
+}
+
+export function buildRealtime(report, { hours, selected, width }) {
+  const { timeline } = report;
+  const { minutes, buckets, colorOf } = chartData(report, hours);
+  const inRange = toBuckets(timeline, hours, 1);
   const used = new Set(buckets.flatMap((b) => [...b.models.keys()]));
   const models = GROUPS.flatMap((g) => [...used].filter((m) => groupOf(m) === g).sort());
 
@@ -179,7 +189,7 @@ export function buildRealtime(report, { hours, selected, width }) {
       ? `<div class="rt-legend">${models.map((m) => `<span><i style="background:${colorOf[displayName(m)]}"></i>${esc(displayName(m))}</span>`).join("")}</div>` +
         METRICS.map(([key, vkey]) => `<div data-line="${key}"${key === "tokens" ? "" : " hidden"}>${barsSvg(buckets, models, colorOf, vkey, width, minutes, selected, timeline.now)}</div>`).join("")
       : `<p class="rt-note">この期間の利用はありません。</p>`) +
-    `</div>${used.size ? `<div class="chart seg" aria-live="polite">${detail(buckets, selected, colorOf, minutes)}</div>` : ""}`
+    `</div>${used.size ? `<div class="chart seg rt-detail" aria-live="polite">${detail(buckets, selected, colorOf, minutes)}</div>` : ""}`
   );
 }
 
@@ -193,6 +203,10 @@ let hours = DEFAULT_HOURS;
 let drawn = null; // 描いた内容の控え（変化が無ければ描き直さない）
 let pressing = false; // 押している間に描き直すとタップが途切れるため待つ
 let waiting = false;
+let shown = null; // いま画面に描かれているデータ（押している間の current より古いことがある）
+let scrub = null; // グラフを押してから離すまでの状態。active はなぞり始めたか
+let scrubbed = false; // なぞった直後の click を棒の選択として扱わないための印
+const SCRUB_PX = 4; // これより横に動いたら、タップではなくなぞる操作とみなす
 
 // .chart の内側の余白と枠（左右 13px ずつ）を引いた幅で描く
 const chartWidth = () => Math.max(panel.parentElement.clientWidth - 26, 240);
@@ -208,6 +222,7 @@ function draw(focusChart = false) {
     view.innerHTML = `<p class="rt-note">直近の利用を取得できませんでした。</p>`;
     return;
   }
+  shown = current;
   view.innerHTML = buildRealtime(current, { hours, selected, width: chartWidth() });
   window.applyReportState();
   if (focusChart) panel.querySelector("[data-line]:not([hidden]) .rt-svg")?.focus();
@@ -219,6 +234,58 @@ function moveSelection(delta) {
   const next = i < 0 ? starts.length - 1 : Math.min(Math.max(i + delta, 0), starts.length - 1);
   selected = starts[next];
   draw(true);
+}
+
+// 指の位置の棒を選ぶ。触れているグラフを差し替えると操作が途切れるため、
+// 選択の目印と内訳だけを書き換える
+function selectAt(clientX) {
+  const svg = view.querySelector("[data-line]:not([hidden]) .rt-svg");
+  const first = svg?.querySelector("[data-rt-start]");
+  if (!first) return;
+  const slot = Number(first.getAttribute("width"));
+  const left = svg.getBoundingClientRect().left + LEFT + Number(first.getAttribute("x"));
+  const { buckets, colorOf, minutes } = scrub.data;
+  const i = Math.min(Math.max(Math.floor((clientX - left) / slot), 0), buckets.length - 1);
+  if (buckets[i].start === selected) return;
+  selected = buckets[i].start;
+  view.querySelectorAll(".rt-svg").forEach((el) => {
+    const hit = el.querySelector(`[data-rt-start="${selected}"]`);
+    const mark = el.querySelector(".sel");
+    for (const name of ["x", "width"]) mark.setAttribute(name, hit.getAttribute(name));
+  });
+  const box = view.querySelector(".rt-detail");
+  // 内訳の行数が減ってページが縮み、グラフが指の下で動くのを防ぐ
+  box.style.minHeight = `${box.offsetHeight}px`;
+  box.innerHTML = detail(buckets, selected, colorOf, minutes);
+  box.querySelectorAll("[data-total],[data-bars]").forEach((el) => {
+    el.hidden = (el.dataset.total ?? el.dataset.bars) !== window.curMetric;
+  });
+  window.relayoutBars();
+}
+
+function mountScrub() {
+  view.addEventListener("pointerdown", (e) => {
+    if (!e.isPrimary) return;
+    scrubbed = false;
+    if (e.button !== 0 || !e.target.closest(".rt-svg")) return;
+    scrub = { id: e.pointerId, x: e.clientX, y: e.clientY, active: false, data: null };
+  });
+  // グラフの外へ指がはみ出しても追えるよう window で受ける
+  window.addEventListener("pointermove", (e) => {
+    if (!scrub || e.pointerId !== scrub.id) return;
+    if (!scrub.active) {
+      const dx = Math.abs(e.clientX - scrub.x);
+      if (dx < SCRUB_PX || dx < Math.abs(e.clientY - scrub.y)) return;
+      scrub.active = scrubbed = true;
+      scrub.data = chartData(shown, hours);
+    }
+    selectAt(e.clientX);
+  });
+  for (const type of ["pointerup", "pointercancel"]) {
+    window.addEventListener(type, (e) => {
+      if (e.pointerId === scrub?.id) scrub = null;
+    });
+  }
 }
 
 // 枠と操作の列を置く。データが届く前に1回だけ呼ぶ
@@ -238,12 +305,14 @@ export function mountRealtime(tabs) {
     `<div class="rt-view"></div>`;
   view = panel.querySelector(".rt-view");
   tabs.append(panel);
+  mountScrub();
   panel.addEventListener("pointerdown", () => { pressing = true; });
   for (const type of ["pointerup", "pointercancel"]) {
     // click は指を離した少し後に届くため、それを待ってから描く
     window.addEventListener(type, () => {
       if (!pressing) return;
       setTimeout(() => {
+        if (scrub) return; // すぐに次の操作が始まっていれば、その終わりまで待つ
         pressing = false;
         if (waiting) redraw();
       }, 50);
@@ -261,7 +330,7 @@ export function mountRealtime(tabs) {
         // 保存できなくても表示は切り替える
       }
       draw();
-    } else if (bar) {
+    } else if (bar && !scrubbed) {
       const start = Number(bar.dataset.rtStart);
       selected = selected === start ? null : start; // もう一度押すと解除
       draw();
@@ -305,6 +374,7 @@ function redraw() {
 }
 
 function slide(focusChart) {
+  shown = current;
   const next = document.createElement("div");
   next.innerHTML = buildRealtime(current, { hours, selected, width: chartWidth() });
   const charts = next.querySelectorAll(".rt-svg");
