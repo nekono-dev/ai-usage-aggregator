@@ -1028,12 +1028,13 @@ export function pieChart(window, colorOf, valueKey = "total_tokens") {
 // タイトル日付（%Y-%m-%d）にのみ使うため、ここでは "YYYY-MM-DD" を受け取る。
 // データ時点の行。collectedAt は app が最後にログを収集した時刻（ISO8601、
 // 不明なら null）、lastDay はグラフの集計対象の末日。
-export function asOfLine(collectedAt, lastDay) {
+// 画面では短い間隔の更新が分かるよう、withSeconds で秒まで出す
+export function asOfLine(collectedAt, lastDay, withSeconds = false) {
   const t = collectedAt ? new Date(collectedAt) : null;
   let at = "不明";
   if (t && !Number.isNaN(t.getTime())) {
     const jst = new Date(t.getTime() + 9 * 3600 * 1000);
-    at = `${jst.toISOString().slice(0, 16).replace("T", " ")} JST`;
+    at = `${jst.toISOString().slice(0, withSeconds ? 19 : 16).replace("T", " ")} JST`;
   }
   return `<p>データ時点: ${at}（ログの最終収集）。週次・月次は ${lastDay} 分までの集計。</p>`;
 }
@@ -1241,13 +1242,15 @@ export function buildShell() {
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <style>
-#status{display:flex;align-items:center;gap:10px;min-height:32px;font-size:13px}
+#status{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:32px;font-size:13px}
 #status button{padding:4px 14px;border:1px solid #999;border-radius:999px;background:transparent;color:inherit;font-size:13px;cursor:pointer}
 #status button:disabled{opacity:.5}
+#status label{white-space:nowrap}
+#status input{width:4.6em;padding:2px 6px;border:1px solid #999;border-radius:6px;background:transparent;color:inherit;font-size:16px}
 ${REALTIME_CSS}</style>
 `,
     asOf: `<div id="as-of"><p>データを読み込んでいます…</p></div>
-<div id="status"><button type="button" id="refresh">更新</button><span id="message" role="status"></span></div>
+<div id="status"><button type="button" id="refresh">更新</button><label>更新間隔 <input type="number" id="interval" inputmode="numeric" min="1" max="3600" step="1" value="60"> 秒</label><span id="message" role="status"></span></div>
 <noscript><p>表示には JavaScript が必要です。</p></noscript>`,
     panels: "",
     tail: `<script type="module" src="/app.mjs"></script>\n`,

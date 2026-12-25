@@ -1,25 +1,41 @@
 // 画面の更新役。/api/report からデータを取り、グラフ部分だけを差し替える。
 // 通信できないときは、この端末に保存した前回のデータを表示する。
+// 更新間隔は画面で指定でき（1秒〜）、端末ごとに記憶する。1分より短い
+// ときは、リアルタイム表示の直近分だけを /api/realtime から取り直す
+// （週次・月次は前日までの集計なので、1分ごとのままでよい）。
 import { asOfLine, buildPanels } from "/render.mjs";
-import { showRealtime } from "/realtime.mjs";
+import { mergeTimeline, showRealtime } from "/realtime.mjs";
 
 const API = "/api/report";
 const DATA_CACHE = "report-data";
-const REFRESH_MS = 60 * 1000; // app のログ収集間隔（既定1分）に合わせる
+const RECENT_API = "/api/realtime";
+const FULL_SEC = 60; // 全体を取り直す最短の間隔。app の定期収集（既定1分）に合わせる
+const RETRY_SEC = 5; // 失敗したあと、取り直すまでの間隔
+const INTERVAL_KEY = "usage-report-refresh-sec";
+const MIN_SEC = 1;
+const MAX_SEC = 3600;
 
 const tabs = document.querySelector(".tabs");
 const asOf = document.getElementById("as-of");
 const message = document.getElementById("message");
 const button = document.getElementById("refresh");
+const intervalInput = document.getElementById("interval");
+const realtimeTab = document.getElementById("tab-realtime");
 
 let shownBody = null; // 表示中のデータ（変化が無ければ描き直さない）
-let lastSuccess = 0;
+let shownReport = null;
+let intervalSec = FULL_SEC;
+let lastFull = 0; // 全体の取得を最後に始めた時刻
+let lastAny = 0; // 直近分だけの取得も含め、最後に始めた時刻
+let failed = false;
 let loading = false;
+let requested = false; // 取得中に「更新」が押された
 
 class LoginRequired extends Error {}
 
 function show(report) {
-  asOf.innerHTML = asOfLine(report.collectedAt, report.body.last_30d.to);
+  shownReport = report;
+  asOf.innerHTML = asOfLine(report.collectedAt, report.body.last_30d.to, true);
   document.title = `AI利用量 ${report.titleDate}`;
   showRealtime(tabs, report);
   const body = JSON.stringify(report.body);
@@ -31,14 +47,19 @@ function show(report) {
   shownBody = body;
 }
 
-async function fetchReport() {
+async function request(url) {
   // ログイン切れのとき Cloudflare Access は別サイトへ転送する。
   // 追いかけずに検出し、再ログインを案内する
-  const res = await fetch(API, { redirect: "manual", cache: "no-store" });
+  const res = await fetch(url, { redirect: "manual", cache: "no-store" });
   if (res.type === "opaqueredirect" || res.status === 401 || res.status === 403) {
     throw new LoginRequired();
   }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res;
+}
+
+async function fetchReport() {
+  const res = await request(API);
   const copy = res.clone();
   const report = await res.json();
   try {
@@ -47,6 +68,16 @@ async function fetchReport() {
     // 保存できない環境（プライベートモード等）でも表示は続ける
   }
   return report;
+}
+
+// 直近分だけを取り直し、表示中のデータに重ねる
+async function fetchRecent() {
+  const { collectedAt, timeline } = await (await request(RECENT_API)).json();
+  return {
+    ...shownReport,
+    collectedAt: collectedAt ?? shownReport.collectedAt,
+    timeline: mergeTimeline(shownReport.timeline, timeline),
+  };
 }
 
 async function savedReport() {
@@ -58,17 +89,21 @@ async function savedReport() {
   }
 }
 
-async function refresh() {
+async function refresh(recentOnly = false) {
   // ドラッグ中に差し替えると操作が途切れるため見送る
   if (loading || document.querySelector(".drag-float")) return;
   loading = true;
-  button.disabled = true;
+  lastAny = Date.now();
+  if (!recentOnly) {
+    lastFull = lastAny;
+    button.disabled = true;
+  }
   try {
-    show(await fetchReport());
-    lastSuccess = Date.now();
+    show(await (recentOnly ? fetchRecent() : fetchReport()));
+    failed = false;
     message.textContent = "";
   } catch (err) {
-    lastSuccess = 0; // 次の定期確認で取り直す
+    failed = true;
     if (shownBody === null) {
       const saved = await savedReport();
       if (saved) show(saved);
@@ -89,16 +124,57 @@ async function refresh() {
     loading = false;
     button.disabled = false;
   }
+  if (requested) {
+    requested = false;
+    refresh();
+  }
 }
 
 function refreshIfStale() {
-  if (!document.hidden && Date.now() - lastSuccess >= REFRESH_MS) refresh();
+  if (document.hidden || loading) return;
+  const now = Date.now();
+  const passed = (since, sec) => now - since >= sec * 1000;
+  if (failed) {
+    if (passed(lastAny, RETRY_SEC)) refresh();
+  } else if (passed(lastFull, Math.max(FULL_SEC, intervalSec))) {
+    refresh();
+  } else if (
+    intervalSec < FULL_SEC && realtimeTab.checked && shownReport?.timeline &&
+    passed(lastAny, intervalSec)
+  ) {
+    refresh(true);
+  }
 }
 
-button.addEventListener("click", refresh);
+// 範囲外は端の値に直す。数字でなければ null
+function parseInterval(value) {
+  const sec = Math.round(Number(value));
+  return value && Number.isFinite(sec) ? Math.min(Math.max(sec, MIN_SEC), MAX_SEC) : null;
+}
+
+try {
+  intervalSec = parseInterval(localStorage.getItem(INTERVAL_KEY)) ?? FULL_SEC;
+} catch {
+  // 保存できない環境では毎回既定の間隔で始める
+}
+intervalInput.value = intervalSec;
+intervalInput.addEventListener("change", () => {
+  intervalSec = parseInterval(intervalInput.value) ?? intervalSec;
+  intervalInput.value = intervalSec;
+  try {
+    localStorage.setItem(INTERVAL_KEY, String(intervalSec));
+  } catch {
+    // 保存できなくても、開いている間は指定どおりに動く
+  }
+});
+
+button.addEventListener("click", () => {
+  if (loading) requested = true;
+  else refresh();
+});
 document.addEventListener("visibilitychange", refreshIfStale);
-window.addEventListener("online", refresh);
-setInterval(refreshIfStale, 5 * 1000); // 期限が来ているかの確認（通信はしない）
+window.addEventListener("online", () => refresh());
+setInterval(refreshIfStale, 100); // 期限が来ているかの確認（通信はしない）
 refresh();
 
 if ("serviceWorker" in navigator) {

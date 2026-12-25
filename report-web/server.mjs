@@ -1,7 +1,8 @@
 // AI使用量レポートの描画専用 Web アプリ（SPA / PWA）。
 //
 // 画面の枠と部品（public/、render.mjs）を配り、データは /api/report で
-// 返す。データは持たず、リクエストのたびに aggregator API から取得する
+// 返す。/api/realtime は短い間隔の更新用で、直近1時間分だけを返す。
+// データは持たず、リクエストのたびに aggregator API から取得する
 // （最大4リクエスト、fetch.mjs）。API キーはブラウザへ渡さない。
 // 描画仕様の正は report/usage_charts.py で、同じデータに対する
 // buildHtml / buildTables の出力はバイト単位で一致させる。
@@ -13,7 +14,7 @@
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { buildShell, buildTables } from "./render.mjs";
-import { fetchLive, fetchTimeline } from "./fetch.mjs";
+import { fetchLive, fetchRecent, fetchTimeline } from "./fetch.mjs";
 
 const baseUrl = process.env.AGGREGATOR_BASE_URL;
 const apiKey = process.env.AGGREGATOR_API_KEY;
@@ -66,11 +67,15 @@ const server = http.createServer(async (req, res) => {
     send(200, file[0], file[1], "no-cache");
     return;
   }
-  if (path !== "/api/report" && path !== "/usage_tables.md") {
+  if (path !== "/api/report" && path !== "/api/realtime" && path !== "/usage_tables.md") {
     send(404, "text/plain; charset=utf-8", "not found\n", "no-store");
     return;
   }
   try {
+    if (path === "/api/realtime") {
+      send(200, "application/json", JSON.stringify(await fetchRecent(baseUrl, apiKey)), "no-store");
+      return;
+    }
     const [{ body, daily, dailyDate, titleDate, collectedAt }, timeline] =
       await Promise.all([
         fetchLive(baseUrl, apiKey),

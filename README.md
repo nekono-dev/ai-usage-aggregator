@@ -232,7 +232,8 @@ Admin キーについて:
 
 - `GET /v1/admin/status` : 稼働中バージョン（ビルド時の git コミット）、
   DB のレコード数とサイズ、最終収集時刻、メンテナンス状態、更新状況
-- `POST /v1/admin/collect` : ログ収集を即時実行
+- `POST /v1/admin/collect` : ログ収集を即時実行。`?max_age_sec=0.5` のように
+  付けると、前回の収集からその秒数以内か、収集の実行中なら何もせずに返す
 - `POST /v1/admin/backup` : SQLite のバックアップを DB と同じボリュームの
   `backups/` に作成。`GET /v1/admin/backups` で一覧
 - `POST /v1/admin/maintenance` `{"enabled": true|false}` :

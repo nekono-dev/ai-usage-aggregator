@@ -6,6 +6,8 @@
 冪等性は処理済み行数の保持ではなく、レコードの source_id の重複排除
 （store 側の UNIQUE 制約 + INSERT OR IGNORE）で担保する。そのため
 再起動しても、同じファイルを最初から読み直しても二重登録されない。
+読み終えた位置もメモリに控えるが、これは追記分だけを読んで速くする
+ためのもので、失われても結果は変わらない。
 
 課金種別（billing）: これらの CLI は通常サブスクリプション契約で使うため、
 コレクタが登録するレコードの billing は既定で "subscription" とする
@@ -21,6 +23,7 @@ import hashlib
 import json
 import os
 import threading
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -53,12 +56,44 @@ def _hash_id(*parts: str) -> str:
     return hashlib.sha256(":".join(parts).encode("utf-8")).hexdigest()
 
 
-def _iter_jsonl(path: Path):
-    """(行番号, dict) を順に返す。壊れた行はスキップ。"""
+@dataclass
+class _Position:
+    """1ファイルをどこまで読んだか。改行で終わる行までを読み終えたとみなす。"""
+    offset: int = 0
+    lineno: int = 0
+    tail: bytes = b""  # offset 直前の内容。追記ではなく書き換えられたことの検出用
+    model: str = "unknown"  # Codex 用。直前までに現れたモデル名
+
+
+_TAIL_BYTES = 64
+
+
+def _resume(path: Path, pos: _Position | None) -> _Position:
+    """続きから読めるなら控えの写しを、読めないなら先頭を指す位置を返す。"""
+    if pos is None or pos.offset == 0:
+        return _Position()
+    with path.open("rb") as f:
+        f.seek(pos.offset - len(pos.tail))
+        if f.read(len(pos.tail)) != pos.tail:
+            return _Position()
+    return replace(pos)
+
+
+def _iter_jsonl(path: Path, pos: _Position):
+    """pos の続きから (行番号, dict) を順に返し、pos を進める。壊れた行はスキップ。
+
+    改行で終わらない最終行は書き込み途中かもしれないため、読めれば返すが
+    pos は進めず、次回もう一度読む（重複は source_id で除かれる）。
+    """
     try:
-        with path.open("r", encoding="utf-8", errors="replace") as f:
-            for lineno, line in enumerate(f, start=1):
-                line = line.strip()
+        with path.open("rb") as f:
+            f.seek(pos.offset)
+            for lineno, raw in enumerate(f, start=pos.lineno + 1):
+                if raw.endswith(b"\n"):
+                    pos.offset += len(raw)
+                    pos.lineno = lineno
+                    pos.tail = raw[-_TAIL_BYTES:]
+                line = raw.decode("utf-8", errors="replace").strip()
                 if not line:
                     continue
                 try:
@@ -78,9 +113,9 @@ def _iter_jsonl(path: Path):
 # 同一 message.id の行が複数回現れる（ストリーミングの途中経過）ため、
 # source_id に message.id を含めることで最初の1件だけが登録される。
 
-def parse_claude_code(path: Path) -> list[dict]:
+def parse_claude_code(path: Path, pos: _Position) -> list[dict]:
     records = []
-    for _lineno, obj in _iter_jsonl(path):
+    for _lineno, obj in _iter_jsonl(path, pos):
         try:
             if obj.get("type") != "assistant":
                 continue
@@ -120,14 +155,13 @@ def parse_claude_code(path: Path) -> list[dict]:
 # cached 分は cache_read_tokens に入れる。
 # モデル名は同一ファイル内の turn_context 行（payload.model）から拾う。
 
-def parse_codex(path: Path) -> list[dict]:
+def parse_codex(path: Path, pos: _Position) -> list[dict]:
     records = []
-    model = "unknown"
-    for lineno, obj in _iter_jsonl(path):
+    for lineno, obj in _iter_jsonl(path, pos):
         try:
             payload = obj.get("payload") or {}
             if payload.get("model"):
-                model = payload["model"]
+                pos.model = payload["model"]
             if payload.get("type") != "token_count":
                 continue
             info = payload.get("info") or {}
@@ -145,7 +179,7 @@ def parse_codex(path: Path) -> list[dict]:
                 "agent": "codex",
                 "billing": COLLECTOR_BILLING,
                 "provider": "openai",
-                "model": info.get("model") or model,
+                "model": info.get("model") or pos.model,
                 "input_tokens": max(input_total - cached, 0),
                 "output_tokens": int(usage.get("output_tokens", 0)),
                 "cache_read_tokens": cached,
@@ -162,9 +196,9 @@ def parse_codex(path: Path) -> list[dict]:
 # cacheWrite）と model が入る。timestamp は行側（ISO文字列）または
 # message 側（epochミリ秒）のどちらかにある。
 
-def parse_pi(path: Path) -> list[dict]:
+def parse_pi(path: Path, pos: _Position) -> list[dict]:
     records = []
-    for lineno, obj in _iter_jsonl(path):
+    for lineno, obj in _iter_jsonl(path, pos):
         try:
             msg = obj.get("message") or {}
             if msg.get("role") != "assistant":
@@ -213,21 +247,27 @@ def configured_dirs() -> list[tuple[str, Path]]:
     return out
 
 
-# 登録まで終えたファイルの (更新時刻, サイズ)。変わっていなければ読み直さない。
+# 登録まで終えたファイルの (更新時刻, サイズ) と読み終えた位置。変わって
+# いなければ読まず、増えていれば続きだけを読む。
 # メモリ上だけに持つため、起動後の最初の1回は全ファイルを読む
-_DONE_FILES: dict[tuple[str, str], tuple[int, int]] = {}
+_DONE_FILES: dict[tuple[str, str], tuple[tuple[int, int], _Position]] = {}
 # 定期収集と管理 API からの即時収集が重ならないようにする
 _COLLECT_LOCK = threading.Lock()
 
 
-def collect_once() -> dict:
+def collect_once(wait: bool = True) -> dict | None:
     """設定された全ディレクトリを1回走査し、新規レコードを登録する。
 
-    前回から変わったファイルだけを読む。戻り値の seen は今回読んだ
-    ファイルに含まれるレコード数。
+    前回から変わったファイルの追記分だけを読む。戻り値の seen は今回
+    読んだレコード数。wait=False のとき、別の収集が実行中なら待たずに
+    None を返す。
     """
-    with _COLLECT_LOCK:
+    if not _COLLECT_LOCK.acquire(blocking=wait):
+        return None
+    try:
         return _collect_changed()
+    finally:
+        _COLLECT_LOCK.release()
 
 
 def _collect_changed() -> dict:
@@ -243,17 +283,19 @@ def _collect_changed() -> dict:
                 # 読んでいる間の追記を次回拾えるよう、読む前の状態を控える
                 st = path.stat()
                 signature = (st.st_mtime_ns, st.st_size)
-                if _DONE_FILES.get(key) == signature:
+                done, pos = _DONE_FILES.get(key, (None, None))
+                if done == signature:
                     continue
                 # 解析側は読めないファイルを空として扱うため、先に開けるか確かめる
                 with path.open("rb"):
                     pass
-                records = parser(path)
+                pos = _resume(path, pos)
+                records = parser(path, pos)
             except Exception:
                 continue
             if records:
                 inserted, _skipped = store.insert_records(records)
                 total_inserted += inserted
                 total_seen += len(records)
-            _DONE_FILES[key] = signature
+            _DONE_FILES[key] = (signature, pos)
     return {"inserted": total_inserted, "seen": total_seen}

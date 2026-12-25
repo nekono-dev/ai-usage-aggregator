@@ -61,6 +61,18 @@ export function toBuckets(timeline, hours, minutes) {
   return buckets;
 }
 
+// 24時間分の手持ちデータに、取り直した直近分を重ねる
+export function mergeTimeline(base, recent) {
+  const oldest = recent.now - 24 * 3600;
+  return {
+    now: recent.now,
+    rows: [
+      ...base.rows.filter((r) => r.start >= oldest && r.start < recent.from),
+      ...recent.rows,
+    ],
+  };
+}
+
 const sumOf = (buckets, vkey) =>
   buckets.reduce((s, b) => s + [...b.models.values()].reduce((t, m) => t + m[vkey], 0), 0);
 
@@ -168,6 +180,9 @@ let panel = null;
 let current = null;
 let selected = null; // 選択中の棒の開始時刻（epoch 秒）
 let hours = DEFAULT_HOURS;
+let drawn = null; // 描いた内容の控え（変化が無ければ描き直さない）
+let pressing = false; // 押している間に描き直すとタップが途切れるため待つ
+let waiting = false;
 
 function draw(focusChart = false) {
   if (!current.timeline) {
@@ -199,6 +214,17 @@ function setup(tabs) {
   panel = document.createElement("div");
   panel.className = "panel panel-realtime";
   tabs.append(panel);
+  panel.addEventListener("pointerdown", () => { pressing = true; });
+  for (const type of ["pointerup", "pointercancel"]) {
+    // click は指を離した少し後に届くため、それを待ってから描く
+    window.addEventListener(type, () => {
+      if (!pressing) return;
+      setTimeout(() => {
+        pressing = false;
+        if (waiting) redraw();
+      }, 50);
+    });
+  }
   panel.addEventListener("click", (e) => {
     const range = e.target.closest("[data-rt-hours]");
     const bar = e.target.closest("[data-rt-start]");
@@ -236,6 +262,20 @@ function setup(tabs) {
 export function showRealtime(tabs, report) {
   current = report;
   if (!panel) setup(tabs);
-  // 自動更新で描き直しても、キーボード操作中の位置を保つ
-  draw(panel.contains(document.activeElement) && !!document.activeElement.closest(".rt-svg"));
+  if (pressing) waiting = true;
+  else redraw();
+}
+
+// 自動更新による描き直し。キーボード操作中の位置を保つ
+function redraw() {
+  waiting = false;
+  // 棒の位置は分単位でしか動かないため、秒の違いは無視する
+  const { timeline, body } = current;
+  const next = JSON.stringify([timeline && [Math.floor(timeline.now / 60), timeline.rows], body]);
+  if (next === drawn) return;
+  drawn = next;
+  const active = panel.contains(document.activeElement) ? document.activeElement : null;
+  const range = active?.dataset.rtHours;
+  draw(!!active?.closest(".rt-svg"));
+  if (range) panel.querySelector(`[data-rt-hours="${range}"]`)?.focus();
 }
