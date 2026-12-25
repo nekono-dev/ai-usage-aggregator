@@ -814,11 +814,7 @@ function relayoutBars() {
     placeLabels(r, pct);
   });
 }
-relayoutBars();
 window.addEventListener('resize', relayoutBars);
-document.querySelectorAll('input[name="period"]').forEach(function (inp) {
-  inp.addEventListener('change', relayoutBars);
-});
 var trendSel = '__all__';
 var curMetric = 'tokens';
 function showTrend() {
@@ -829,45 +825,44 @@ function showTrend() {
     b.classList.toggle('active', b.getAttribute('data-tchip') === trendSel);
   });
 }
-document.querySelectorAll('[data-tchip]').forEach(function (b) {
-  b.addEventListener('click', function () {
-    trendSel = b.getAttribute('data-tchip');
-    showTrend();
+function showMetric() {
+  document.querySelectorAll('[data-metric]').forEach(function (b) {
+    b.classList.toggle('active', b.getAttribute('data-metric') === curMetric);
   });
-});
-document.querySelectorAll('[data-metric]').forEach(function (btn) {
-  btn.addEventListener('click', function () {
-    var key = btn.getAttribute('data-metric');
-    curMetric = key;
-    document.querySelectorAll('[data-metric]').forEach(function (b) {
-      b.classList.toggle('active', b === btn);
+  ['pie', 'line', 'total', 'bars'].forEach(function (name) {
+    document.querySelectorAll('[data-' + name + ']').forEach(function (el) {
+      el.hidden = el.getAttribute('data-' + name) !== curMetric;
     });
-    document.querySelectorAll('[data-pie]').forEach(function (p) {
-      p.hidden = p.getAttribute('data-pie') !== key;
-    });
-    document.querySelectorAll('[data-line]').forEach(function (p) {
-      p.hidden = p.getAttribute('data-line') !== key;
-    });
-    document.querySelectorAll('[data-total]').forEach(function (s) {
-      s.hidden = s.getAttribute('data-total') !== key;
-    });
-    document.querySelectorAll('[data-bars]').forEach(function (p) {
-      p.hidden = p.getAttribute('data-bars') !== key;
-    });
-    showTrend();
-    relayoutBars();
   });
+  showTrend();
+  relayoutBars();
+}
+// グラフ部分を差し替えても効くよう、イベントは document で一度だけ受ける
+document.addEventListener('change', function (e) {
+  if (e.target.name === 'period') relayoutBars();
 });
-document.querySelectorAll('.up-head').forEach(function (h) {
-  h.addEventListener('click', function () {
+document.addEventListener('click', function (e) {
+  var chip = e.target.closest('[data-tchip]');
+  if (chip) {
+    trendSel = chip.getAttribute('data-tchip');
+    showTrend();
+    return;
+  }
+  var btn = e.target.closest('[data-metric]');
+  if (btn) {
+    curMetric = btn.getAttribute('data-metric');
+    showMetric();
+    return;
+  }
+  var h = e.target.closest('.up-head');
+  if (h) {
     var item = h.closest('.up-item');
-    var wrap = h.closest('[data-uprice]');
     var was = item.classList.contains('open');
-    wrap.querySelectorAll('.up-item').forEach(function (x) {
+    h.closest('[data-uprice]').querySelectorAll('.up-item').forEach(function (x) {
       x.classList.remove('open');
     });
     if (!was) item.classList.add('open');
-  });
+  }
 });
 (function () {
   var ORDER_KEY = 'usage-report-chart-order';
@@ -890,28 +885,36 @@ document.querySelectorAll('.up-head').forEach(function (h) {
       return merged.indexOf(a.getAttribute('data-key')) - merged.indexOf(b.getAttribute('data-key'));
     }).forEach(function (el) { panel.appendChild(el); });
   }
-  var saved = null;
-  try { saved = JSON.parse(localStorage.getItem(ORDER_KEY)); } catch (e) {}
-  if (Array.isArray(saved)) {
-    document.querySelectorAll('.panel').forEach(function (p) { applyOrderTo(p, saved); });
-  }
+  // グラフ部分を描いた直後に呼ぶ。並び順と選択中の表示を反映する
+  window.applyReportState = function () {
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(ORDER_KEY)); } catch (e) {}
+    if (Array.isArray(saved)) {
+      document.querySelectorAll('.panel').forEach(function (p) { applyOrderTo(p, saved); });
+    }
+    // 選択中のモデルが新しいデータに無ければトータルへ戻す
+    var exists = Array.prototype.some.call(document.querySelectorAll('[data-tchip]'),
+      function (b) { return b.getAttribute('data-tchip') === trendSel; });
+    if (!exists) trendSel = '__all__';
+    showMetric();
+  };
   var drag = null;
-  document.querySelectorAll('.drag-handle').forEach(function (h) {
-    h.addEventListener('pointerdown', function (e) {
-      e.preventDefault();
-      var item = h.closest('[data-key]');
-      var panel = item.parentElement;
-      var rect = item.getBoundingClientRect();
-      var slot = document.createElement('div');
-      slot.className = 'drag-slot seg';
-      slot.style.height = rect.height + 'px';
-      panel.insertBefore(slot, item);
-      item.classList.add('drag-float');
-      item.style.width = rect.width + 'px';
-      item.style.left = rect.left + 'px';
-      item.style.top = rect.top + 'px';
-      drag = { item: item, panel: panel, slot: slot, offsetY: e.clientY - rect.top };
-    });
+  document.addEventListener('pointerdown', function (e) {
+    var h = e.target.closest('.drag-handle');
+    if (!h) return;
+    e.preventDefault();
+    var item = h.closest('[data-key]');
+    var panel = item.parentElement;
+    var rect = item.getBoundingClientRect();
+    var slot = document.createElement('div');
+    slot.className = 'drag-slot seg';
+    slot.style.height = rect.height + 'px';
+    panel.insertBefore(slot, item);
+    item.classList.add('drag-float');
+    item.style.width = rect.width + 'px';
+    item.style.left = rect.left + 'px';
+    item.style.top = rect.top + 'px';
+    drag = { item: item, panel: panel, slot: slot, offsetY: e.clientY - rect.top };
   });
   document.addEventListener('pointermove', function (e) {
     if (!drag) return;
@@ -943,6 +946,7 @@ document.querySelectorAll('.up-head').forEach(function (h) {
   }
   document.addEventListener('pointerup', finish);
   document.addEventListener('pointercancel', finish);
+  window.applyReportState();
 })();
 </script>`;
 
@@ -1020,7 +1024,20 @@ export function pieChart(window, colorOf, valueKey = "total_tokens") {
 
 // build_html(body, today) 相当。today は Python 版では datetime で
 // タイトル日付（%Y-%m-%d）にのみ使うため、ここでは "YYYY-MM-DD" を受け取る。
-export function buildHtml(body, titleDate) {
+// データ時点の行。collectedAt は app が最後にログを収集した時刻（ISO8601、
+// 不明なら null）、lastDay はグラフの集計対象の末日。
+export function asOfLine(collectedAt, lastDay) {
+  const t = collectedAt ? new Date(collectedAt) : null;
+  let at = "不明";
+  if (t && !Number.isNaN(t.getTime())) {
+    const jst = new Date(t.getTime() + 9 * 3600 * 1000);
+    at = `${jst.toISOString().slice(0, 16).replace("T", " ")} JST`;
+  }
+  return `<p>データ時点: ${at}（ログの最終収集）。グラフは ${lastDay} 分までの集計。</p>`;
+}
+
+// 週次・月次のグラフ部分。ブラウザ側（public/app.mjs）からも使う
+export function buildPanels(body) {
   const colorOf = assignColors(body);
   const series = trendSeries(body);
   const panels = [];
@@ -1048,10 +1065,15 @@ export function buildHtml(body, titleDate) {
     panels.push(`<div class="panel panel-${tabId}">${parts.join("")}</div>`);
   }
 
+  return panels.join("");
+}
+
+// ページ全体の枠。head / tail は Web アプリ版だけが使う追加分
+function page({ title, asOf, panels, head = "", tail = "" }) {
   return `<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
-<title>AI利用量 ${titleDate}</title>
-<style>
+<title>${title}</title>
+${head}<style>
 :root{color-scheme:light dark}
 body{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;max-width:960px;margin:12px auto;padding:0 16px;color:#1a1a1a;background:#fff;line-height:1.5}
 h1{font-size:20px;margin:6px 0 2px}
@@ -1144,6 +1166,7 @@ body{background:#121212;color:#e8e8e8}
 </head><body>
 <h1>AI利用量</h1>
 <p>金額は API 換算の参考値。</p>
+${asOf}
 <div class="tabs">
 <input type="radio" name="period" id="tab-weekly" checked>
 <input type="radio" name="period" id="tab-monthly">
@@ -1151,8 +1174,42 @@ body{background:#121212;color:#e8e8e8}
 <div class="tab-labels"><label for="tab-weekly">週次</label><label for="tab-monthly">月次</label></div>
 <div class="metric-btns"><button type="button" data-metric="tokens" class="active">利用量</button><button type="button" data-metric="cost">金額</button></div>
 </div>
-${panels.join("")}
+${panels}
 </div>
 ${SORT_SCRIPT}
-</body></html>`;
+${tail}</body></html>`;
+}
+
+// データ込みの単体 HTML（Python 版 build_html と同じ出力）
+export function buildHtml(body, titleDate, collectedAt = null) {
+  return page({
+    title: `AI利用量 ${titleDate}`,
+    asOf: asOfLine(collectedAt, body.last_30d.to),
+    panels: buildPanels(body),
+  });
+}
+
+// Web アプリ版の枠。データは public/app.mjs が /api/report から取って描く
+export function buildShell() {
+  return page({
+    title: "AI利用量",
+    // Cloudflare Access の内側でも読めるよう、manifest は Cookie 付きで取得させる
+    head: `<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
+<style>
+#status{display:flex;align-items:center;gap:10px;min-height:32px;font-size:13px}
+#status button{padding:4px 14px;border:1px solid #999;border-radius:999px;background:transparent;color:inherit;font-size:13px;cursor:pointer}
+#status button:disabled{opacity:.5}
+</style>
+`,
+    asOf: `<div id="as-of"><p>データを読み込んでいます…</p></div>
+<div id="status"><button type="button" id="refresh">更新</button><span id="message" role="status"></span></div>
+<noscript><p>表示には JavaScript が必要です。</p></noscript>`,
+    panels: "",
+    tail: `<script type="module" src="/app.mjs"></script>\n`,
+  });
 }

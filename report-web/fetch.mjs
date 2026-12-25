@@ -1,7 +1,8 @@
 // ライブ取得モード: aggregator API から Python 版 fetch_all と同じ形の
-// body / daily を組み立てる。取得は最大2リクエスト:
+// body / daily を組み立てる。取得は最大3リクエスト:
 //   (a) group_by=day_model で月次末日（昨日）から遡る60日分
 //   (b) 日次表の対象日が (a) の範囲外のときだけ group_by=model で追加取得
+//   (c) データ時点（ログの最終収集時刻）を /v1/admin/status から取得
 // 日付ルールは render.mjs の reportDates を使う。
 import { reportDates, groupOf, addDaysISO } from "./render.mjs";
 
@@ -20,6 +21,22 @@ async function fetchReport(baseUrl, apiKey, frm, to, groupBy) {
     throw new Error(`aggregator API ${res.status}: ${url}`);
   }
   return res.json();
+}
+
+// ログの最終収集時刻（ISO8601）。取れなくてもレポート本体は出せるよう、
+// 失敗時は null を返す。
+async function fetchCollectedAt(baseUrl, apiKey) {
+  try {
+    const res = await fetch(`${baseUrl}/v1/admin/status`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    requestCount += 1;
+    if (!res.ok) throw new Error(`aggregator API ${res.status}`);
+    return (await res.json()).collector?.last_collect?.at ?? null;
+  } catch (err) {
+    console.error("最終収集時刻の取得に失敗:", err.message);
+    return null;
+  }
 }
 
 // [from, to] の日付 ISO を昇順に列挙する
@@ -47,6 +64,8 @@ export async function fetchLive(baseUrl, apiKey, now = new Date()) {
 
   // (a) 60日分の day_model
   const rangeFrom = addDaysISO(mt, -59);
+  // 表示する時点より古いデータを出さないよう、時刻を先に確定してから集計を取る
+  const collectedAt = await fetchCollectedAt(base, apiKey);
   const dm = await fetchReport(base, apiKey, rangeFrom, mt, "day_model");
 
   // by_day_models: 60日すべての日付をキーに持つ（実測の無い日は {}）
@@ -143,5 +162,5 @@ export async function fetchLive(baseUrl, apiKey, now = new Date()) {
     daily = await fetchReport(base, apiKey, dailyDate, dailyDate, "model");
   }
 
-  return { body, daily, dailyDate, titleDate };
+  return { body, daily, dailyDate, titleDate, collectedAt };
 }
