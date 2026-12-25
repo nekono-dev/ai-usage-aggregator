@@ -13,7 +13,7 @@ Claude Code / Codex / pi のセッションログ (JSONL)
         ▼
 ┌─────────────────────────────┐        ┌──────────────────┐
 │ app コンテナ (FastAPI)      │◄───────│ cloudflared      │
-│  - 5分ごとにログを走査      │  LAN内 │  コンテナ        │
+│  - 1分ごとにログを走査      │  LAN内 │  コンテナ        │
 │  - SQLite に蓄積            │ のみ   │  (Tunnel)        │
 │  - /v1/report, /v1/summary  │        └────────┬─────────┘
 └─────────────────────────────┘                 │ Cloudflare Tunnel
@@ -272,7 +272,7 @@ Admin キーについて:
 
 ## ログの取り込み仕様
 
-アプリ起動中、`COLLECT_INTERVAL_SEC`（既定300秒）ごとに
+アプリ起動中、`COLLECT_INTERVAL_SEC`（既定60秒）ごとに
 `LOG_DIRS` で指定したディレクトリ配下の `**/*.jsonl` を走査します。
 
 - Claude Code: `type == "assistant"` 行の `message.usage` を集計

@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -212,8 +213,24 @@ def configured_dirs() -> list[tuple[str, Path]]:
     return out
 
 
+# 登録まで終えたファイルの (更新時刻, サイズ)。変わっていなければ読み直さない。
+# メモリ上だけに持つため、起動後の最初の1回は全ファイルを読む
+_DONE_FILES: dict[tuple[str, str], tuple[int, int]] = {}
+# 定期収集と管理 API からの即時収集が重ならないようにする
+_COLLECT_LOCK = threading.Lock()
+
+
 def collect_once() -> dict:
-    """設定された全ディレクトリを1回走査し、新規レコードを登録する。"""
+    """設定された全ディレクトリを1回走査し、新規レコードを登録する。
+
+    前回から変わったファイルだけを読む。戻り値の seen は今回読んだ
+    ファイルに含まれるレコード数。
+    """
+    with _COLLECT_LOCK:
+        return _collect_changed()
+
+
+def _collect_changed() -> dict:
     total_inserted = 0
     total_seen = 0
     for agent, base in configured_dirs():
@@ -221,7 +238,16 @@ def collect_once() -> dict:
             continue
         parser = PARSERS[agent]
         for path in sorted(base.rglob("*.jsonl")):
+            key = (agent, str(path))
             try:
+                # 読んでいる間の追記を次回拾えるよう、読む前の状態を控える
+                st = path.stat()
+                signature = (st.st_mtime_ns, st.st_size)
+                if _DONE_FILES.get(key) == signature:
+                    continue
+                # 解析側は読めないファイルを空として扱うため、先に開けるか確かめる
+                with path.open("rb"):
+                    pass
                 records = parser(path)
             except Exception:
                 continue
@@ -229,4 +255,5 @@ def collect_once() -> dict:
                 inserted, _skipped = store.insert_records(records)
                 total_inserted += inserted
                 total_seen += len(records)
+            _DONE_FILES[key] = signature
     return {"inserted": total_inserted, "seen": total_seen}

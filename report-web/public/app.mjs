@@ -4,7 +4,7 @@ import { asOfLine, buildPanels } from "/render.mjs";
 
 const API = "/api/report";
 const DATA_CACHE = "report-data";
-const REFRESH_MS = 5 * 60 * 1000; // app のログ収集間隔（既定5分）に合わせる
+const REFRESH_MS = 60 * 1000; // app のログ収集間隔（既定1分）に合わせる
 
 const tabs = document.querySelector(".tabs");
 const asOf = document.getElementById("as-of");
@@ -66,7 +66,7 @@ async function refresh() {
     lastSuccess = Date.now();
     message.textContent = "";
   } catch (err) {
-    lastSuccess = 0; // 次の定期確認（1分以内）で取り直す
+    lastSuccess = 0; // 次の定期確認で取り直す
     if (shownBody === null) {
       const saved = await savedReport();
       if (saved) show(saved);
@@ -96,7 +96,7 @@ function refreshIfStale() {
 button.addEventListener("click", refresh);
 document.addEventListener("visibilitychange", refreshIfStale);
 window.addEventListener("online", refresh);
-setInterval(refreshIfStale, 60 * 1000);
+setInterval(refreshIfStale, 5 * 1000); // 期限が来ているかの確認（通信はしない）
 refresh();
 
 if ("serviceWorker" in navigator) {
