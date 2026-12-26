@@ -1,4 +1,4 @@
-// グラフを横になぞって選ぶ操作。リアルタイム表示とモデル別推移で共用する。
+// グラフを横になぞって選ぶ操作。日次の棒グラフとモデル別推移で共用する。
 const SCRUB_PX = 4; // これより横に動いたら、タップではなくなぞる操作とみなす
 
 // root 内の selector に一致するグラフで受ける。start(グラフ) はなぞり始め、
@@ -38,6 +38,32 @@ export function mountScrub(root, selector, { start, move, end }) {
     pressed: () => press !== null,
     dragged: () => dragged, // 直後の click をタップとして扱わないための印
   };
+}
+
+const TAP_PX = 10; // 押してから離すまでの動きがこれ以内ならタップとみなす
+
+// 画面のどこかをタップしたら handler(押した要素) を呼び、返された関数を少し後に
+// 実行する。押した要素は描き直しで画面から外れるため、枠の外かどうかの判定は
+// handler の中で済ませること。グラフの枠の外を
+// 押して選択を解除するために使う。iOS は空白部分のタップで click を出さない
+// ことがあるため、pointer の動きから判断する。利用量／金額などの操作部品は、
+// 選択したまま使えるよう対象から外す
+export function onTap(handler) {
+  let press = null;
+  window.addEventListener("pointerdown", (e) => {
+    if (e.isPrimary) press = e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY, target: e.target } : null;
+  });
+  window.addEventListener("pointercancel", () => { press = null; });
+  window.addEventListener("pointerup", (e) => {
+    if (e.pointerId !== press?.id) return;
+    const { x, y, target } = press;
+    press = null;
+    if (Math.hypot(e.clientX - x, e.clientY - y) > TAP_PX) return;
+    if (!(target instanceof Element) || target.closest("button,label,input,a,.drag-handle,.cd-grip")) return;
+    // 先に描き直すと、直後に届く click が別の場所に当たるため少し待つ
+    const action = handler(target);
+    if (action) setTimeout(action, 50);
+  });
 }
 
 // 内訳を差し替え、選択中の指標（利用量／金額）だけを見せる
