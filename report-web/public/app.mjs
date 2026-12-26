@@ -25,7 +25,7 @@ const button = document.getElementById("refresh");
 mountRealtime(tabs);
 mountTrend(tabs);
 // 配置を変えるたびに、置き直したグラフへ中身と選択状態を反映する
-mountCustom(tabs, () => {
+mountCustom(tabs, document.getElementById("dashboard-edit"), () => {
   drawRealtime();
   window.applyReportState();
   applyTrend(shownReport.body);
