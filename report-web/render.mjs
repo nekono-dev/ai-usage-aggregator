@@ -1222,8 +1222,9 @@ export function buildHtml(body, titleDate, collectedAt = null) {
 
 // 日次（realtime.mjs）の見た目。Web アプリ版だけが使う
 const REALTIME_CSS = `#tab-realtime:checked ~ .panel-realtime{display:block}
+#tab-realtime:checked ~ .rt-bar,.cd-has-daily > #tab-custom:checked ~ .rt-bar{display:flex}
 #tab-realtime:checked ~ .controls label[for='tab-realtime']{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
-.rt-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
+.rt-bar{display:none;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
 .rt-ranges{display:flex;gap:6px}
 .rt-interval{margin-left:auto;font-size:12px;white-space:nowrap}
 .rt-interval input{box-sizing:border-box;width:66px;height:28px;padding:0 4px;border:1px solid #999;border-radius:6px;background:transparent;color:inherit;font-size:16px;text-align:right}
@@ -1275,9 +1276,7 @@ const CUSTOM_CSS = `#tab-custom:checked ~ .panel-custom{display:block}
 .panel-custom button{padding:5px 12px;border:1px solid #ccc;border-radius:999px;background:transparent;color:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
 .panel-custom button.active{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
 .panel-custom button:disabled{opacity:.35;cursor:default}
-.cd-bar{display:flex;align-items:center;gap:10px;margin:0 0 8px}
-.cd-bar p{flex:1;margin:0;font-size:12px;color:#666}
-.cd-bar button{margin-left:auto}
+.cd-parts p{margin:0;font-size:12px;color:#666}
 .cd-parts{border:1px dashed #bbb;border-radius:8px;padding:8px 12px;margin:0 0 12px}
 .cd-parts > div{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0}
 .cd-parts b{font-size:12px;width:2.6em}
@@ -1285,7 +1284,6 @@ const CUSTOM_CSS = `#tab-custom:checked ~ .panel-custom{display:block}
 .cd-tile{min-width:0}
 .cd-wide{grid-column:1/-1}
 .cd-tile .seg{margin:4px 0}
-.cd-tile .rt-ranges{flex-wrap:wrap;margin:4px 0 6px}
 .cd-head{display:flex;align-items:center;gap:6px;min-height:20px;font-size:12px;color:#666}
 .cd-head > span:first-of-type{margin-right:auto}
 .cd-head button{padding:4px 10px}
@@ -1296,13 +1294,10 @@ const CUSTOM_CSS = `#tab-custom:checked ~ .panel-custom{display:block}
 .cd-grid{grid-template-columns:minmax(0,1fr)}
 .panel-custom [data-cd-width]{display:none}
 }
-@media (max-width:480px){
-.cd-tile .rt-ranges button{padding:5px 8px;font-size:11px}
-}
 @media (prefers-color-scheme:dark){
 #tab-custom:checked ~ .controls label[for='tab-custom'],.panel-custom button.active{background:#fff;color:#000;border-color:#fff}
 .panel-custom button{border-color:#555}
-.cd-bar p,.cd-head{color:#aaa}
+.cd-parts p,.cd-head{color:#aaa}
 .cd-parts,.cd-editing .cd-tile{border-color:#555}
 }
 `;
@@ -1324,10 +1319,13 @@ export function buildShell() {
 #status{display:flex;align-items:center;gap:10px;min-height:32px;font-size:13px}
 #status button{padding:4px 14px;border:1px solid #999;border-radius:999px;background:transparent;color:inherit;font-size:13px;cursor:pointer}
 #status button:disabled{opacity:.5}
+#status button{flex:none}
+#dashboard-edit{margin-left:auto}
+body:not(:has(#tab-custom:checked)) #dashboard-edit{display:none}
 ${REALTIME_CSS}${CUSTOM_CSS}</style>
 `,
     asOf: `<div id="as-of"><p>データを読み込んでいます…</p></div>
-<div id="status"><button type="button" id="refresh">更新</button><span id="message" role="status"></span></div>
+<div id="status"><button type="button" id="refresh">更新</button><span id="message" role="status"></span><button type="button" id="dashboard-edit" hidden>編集</button></div>
 <noscript><p>表示には JavaScript が必要です。</p></noscript>`,
     panels: "",
     tail: `<script type="module" src="/app.mjs"></script>\n`,

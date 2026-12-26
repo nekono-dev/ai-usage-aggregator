@@ -239,13 +239,8 @@ const build = (view) =>
 const focusChart = (view) => view?.querySelector("[data-line]:not([hidden]) .rt-svg")?.focus();
 const focusedView = () => document.activeElement?.closest(".rt-svg")?.closest(".rt-view");
 
-const rangeButtons = () =>
-  `<div class="rt-ranges" role="group" aria-label="表示する期間">` +
-  RANGES.map(([h]) => `<button type="button" data-rt-hours="${h}">${h === TODAY ? "今日" : `${h}時間`}</button>`).join("") +
-  `</div>`;
-
 // カスタムに置く部品の入れ物。中身は drawRealtime が描く
-export const realtimePart = (part) => `${rangeButtons()}<div class="rt-view" data-rt-parts="${part}"></div>`;
+export const realtimePart = (part) => `<div class="rt-view" data-rt-parts="${part}"></div>`;
 
 // 描き直す。focusIn を渡すと、その中のグラフへキーボードの操作位置を戻す
 export function drawRealtime(focusIn = null) {
@@ -296,7 +291,8 @@ function selectAt(svg, clientX) {
 
 const parseRange = (value) => RANGES.find(([h]) => String(h) === value)?.[0];
 
-// 枠と操作の列を置く。データが届く前に1回だけ呼ぶ
+// 枠と操作の列を置く。操作の列（期間と更新間隔）はカスタムと共用するため、
+// タブのすぐ下に1つだけ置く。データが届く前に1回だけ呼ぶ
 export function mountRealtime(root) {
   tabs = root;
   try {
@@ -306,9 +302,13 @@ export function mountRealtime(root) {
   }
   const panel = document.createElement("div");
   panel.className = "panel panel-realtime";
-  panel.innerHTML =
-    `<div class="rt-bar">${rangeButtons()}<label class="rt-interval">更新 <input type="number" id="interval" aria-label="更新間隔（秒）" inputmode="numeric" min="1" max="3600" step="1"> 秒</label></div>` +
-    `<div class="rt-view"></div>`;
+  panel.innerHTML = `<div class="rt-view"></div>`;
+  tabs.querySelector(".controls").insertAdjacentHTML(
+    "afterend",
+    `<div class="rt-bar"><div class="rt-ranges" role="group" aria-label="表示する期間">` +
+      RANGES.map(([h]) => `<button type="button" data-rt-hours="${h}">${h === TODAY ? "今日" : `${h}時間`}</button>`).join("") +
+      `</div><label class="rt-interval">更新 <input type="number" id="interval" aria-label="更新間隔（秒）" inputmode="numeric" min="1" max="3600" step="1"> 秒</label></div>`,
+  );
   tabs.append(panel);
   const gesture = mountScrub(tabs, ".rt-svg", {
     start: () => { scrubData = chartData(shown, hours); },

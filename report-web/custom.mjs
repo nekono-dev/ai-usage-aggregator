@@ -29,7 +29,9 @@ const CATALOG = new Map(
 const EDGE_PX = 70; // 画面の端からこの範囲へドラッグしている間は、自動で送る
 const SCROLL_PX = 10;
 
+let tabs = null;
 let panel = null;
+let editButton = null; // 「更新」と同じ行にある。空のときは常に一覧を出すため隠す
 let onRender = null;
 let body = null;
 let layout = []; // [{ id, wide }] を並び順に持つ
@@ -81,7 +83,7 @@ function tileHtml({ id, wide }, i) {
 }
 
 const catalogHtml = () =>
-  `<div class="cd-parts">${GROUPS.map(
+  `<div class="cd-parts"><p>並べるグラフを選んでください。⠿ をドラッグすると並べ替えられます。</p>${GROUPS.map(
     ([period, label, parts]) =>
       `<div role="group" aria-label="${label}のグラフ"><b>${label}</b>${parts
         .map(([part, name]) => {
@@ -92,7 +94,7 @@ const catalogHtml = () =>
         .join("")}</div>`,
   ).join("")}</div>`;
 
-const ACTIONS = ["edit", "toggle", "width", "up", "down", "remove"];
+const ACTIONS = ["toggle", "width", "up", "down", "remove"];
 
 // 描き直しても操作を続けられるよう、押していたボタンを探す条件を返す
 function focusedButton() {
@@ -102,14 +104,21 @@ function focusedButton() {
   return action ? `[data-cd-${action}="${el.getAttribute(`data-cd-${action}`)}"]` : null;
 }
 
+// パネルの外にある操作部品を、いまの配置に合わせる
+function syncControls() {
+  editButton.hidden = !layout.length;
+  editButton.textContent = editing ? "完了" : "編集";
+  // 日次のグラフがあるときだけ、期間と更新間隔の列を出す
+  tabs.classList.toggle("cd-has-daily", customHasDaily());
+}
+
 function render() {
+  syncControls();
   if (!body) return;
   const focus = focusedButton();
   const choosing = editing || !layout.length;
   panel.classList.toggle("cd-editing", editing);
   panel.innerHTML =
-    `<div class="cd-bar">${choosing ? "<p>並べるグラフを選んでください。⠿ をドラッグすると並べ替えられます。</p>" : ""}` +
-    `${layout.length ? `<button type="button" data-cd-edit="">${editing ? "完了" : "編集"}</button>` : ""}</div>` +
     (choosing ? catalogHtml() : "") +
     `<div class="cd-grid">${layout.map(tileHtml).join("")}</div>`;
   // 週次・月次タブ用の並べ替えの取っ手は、ここでは使わない
@@ -121,9 +130,7 @@ function render() {
 
 function change(action, id) {
   const i = layout.findIndex((t) => t.id === id);
-  if (action === "edit") {
-    editing = !editing;
-  } else if (action === "remove" || (action === "toggle" && i >= 0)) {
+  if (action === "remove" || (action === "toggle" && i >= 0)) {
     layout.splice(i, 1);
   } else if (action === "toggle") {
     layout.push({ id, wide: CATALOG.get(id).wide });
@@ -197,13 +204,20 @@ function mountDrag() {
   }
 }
 
-// rendered は、グラフを置き直した直後に呼ぶ処理
-export function mountCustom(tabs, rendered) {
+// edit は「編集」ボタン、rendered はグラフを置き直した直後に呼ぶ処理
+export function mountCustom(root, edit, rendered) {
+  tabs = root;
+  editButton = edit;
   onRender = rendered;
   layout = load();
   panel = document.createElement("div");
   panel.className = "panel panel-custom";
   tabs.append(panel);
+  syncControls();
+  editButton.addEventListener("click", () => {
+    editing = !editing;
+    render();
+  });
   panel.addEventListener("click", (e) => {
     const button = e.target.closest("button");
     const action = button && ACTIONS.find((a) => button.hasAttribute(`data-cd-${a}`));
