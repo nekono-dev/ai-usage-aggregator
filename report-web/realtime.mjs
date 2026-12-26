@@ -1,12 +1,17 @@
-// リアルタイム表示。直近 n 時間の利用を、モデル別の積み上げ棒で並べる。
+// 日次。今日（日本時間0時から）または直近 n 時間の利用を、モデル別の積み上げ棒で並べる。
 // 棒を押すか横になぞると、その時間帯の内訳を「モデル別利用量」と同じ横棒で表示する。
+// もう一度押すか、グラフと内訳の枠の外を押すと選択を解除する。
+// 描く先は .rt-view で、日次タブのほかカスタムにも置ける。期間と選択は共有する。
 // 利用量／金額の切替は、ページ共通の操作スクリプト（data-line / data-bars /
 // data-total の表示切替）に任せる。
 import { GROUPS, assignColors, barRows, displayName, groupOf } from "./render.mjs";
-import { holdHeight, mountScrub, releaseHeight, setDetail } from "./scrub.mjs";
+import { holdHeight, mountScrub, onTap, releaseHeight, setDetail } from "./scrub.mjs";
 
-// [時間, 棒の刻み（分）]。棒が36〜60本になるようにする
-export const RANGES = [[1, 1], [3, 5], [6, 10], [12, 20], [24, 30]];
+const TODAY = "today";
+const JST = 9 * 3600;
+const DAY = 24 * 3600;
+// [時間（または今日）, 棒の刻み（分）]。棒が36〜60本になるようにする
+export const RANGES = [[TODAY, 30], [1, 1], [3, 5], [6, 10], [12, 20], [24, 30]];
 const DEFAULT_HOURS = 6;
 const RANGE_KEY = "usage-report-realtime-hours";
 const METRICS = [["tokens", "total_tokens"], ["cost", "api_equivalent_cost_usd"]];
@@ -19,7 +24,7 @@ const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 // epoch 秒 → 日本時間の HH:MM
-const hhmm = (sec) => new Date((sec + 9 * 3600) * 1000).toISOString().slice(11, 16);
+const hhmm = (sec) => new Date((sec + JST) * 1000).toISOString().slice(11, 16);
 
 function fmt(v, vkey) {
   if (vkey !== "total_tokens") return `$${v >= 100 ? v.toFixed(0) : v.toFixed(2)}`;
@@ -43,11 +48,17 @@ function niceMax(v) {
   return [1, 2, 4, 5, 10].map((k) => k * p).find((x) => x >= v) ?? 10 * p;
 }
 
-// 1分ごとの行を、右端が「今」を含む棒へまとめる。extra は左に足す本数
+// 日本時間でその日の0時（epoch 秒）
+const midnight = (sec) => Math.floor((sec + JST) / DAY) * DAY - JST;
+
+// 1分ごとの行を、右端が「今」を含む棒へまとめる。extra は左に足す本数で、
+// 0時から始まる「今日」には足さない
 export function toBuckets(timeline, hours, minutes, extra = 0) {
   const step = minutes * 60;
-  const count = (hours * 60) / minutes + extra;
-  const first = (Math.floor(timeline.now / step) - count + 1) * step;
+  const last = Math.floor(timeline.now / step) * step;
+  const first =
+    hours === TODAY ? midnight(timeline.now) : last - ((hours * 60) / minutes + extra - 1) * step;
+  const count = (last - first) / step + 1;
   const buckets = Array.from({ length: count }, (_, i) => ({
     start: first + i * step,
     models: new Map(),
@@ -79,15 +90,18 @@ const sumOf = (buckets, vkey) =>
   buckets.reduce((s, b) => s + [...b.models.values()].reduce((t, m) => t + m[vkey], 0), 0);
 
 // 横軸は時刻そのもので、右端を「今＋棒1本分」に置く。更新のたびに全体が左へ
-// 流れ、集計途中の棒も常に全幅で見える。はみ出す棒は内側の svg が切り取る
-function barsSvg(buckets, models, colorOf, vkey, width, minutes, selected, now) {
+// 流れ、集計途中の棒も常に全幅で見える。はみ出す棒は内側の svg が切り取る。
+// 「今日」だけは0時〜24時で固定し、流さない
+function barsSvg(buckets, models, colorOf, vkey, width, { minutes, hours, selected, now }) {
   const plotH = HEIGHT - TOP - BOTTOM;
   const base = TOP + plotH;
   const plotW = width - LEFT;
   const step = minutes * 60;
-  const span = buckets.length * step; // 表示期間＋棒1本分
-  const xOf = (sec) => ((sec - (now + step - span)) / span) * plotW;
-  const slot = plotW / buckets.length;
+  const fixed = hours === TODAY;
+  const span = fixed ? DAY : buckets.length * step; // 流すときは表示期間＋棒1本分
+  const from = fixed ? buckets[0].start : now + step - span;
+  const xOf = (sec) => ((sec - from) / span) * plotW;
+  const slot = (step / span) * plotW;
   const gapX = Math.min(2, slot * 0.25);
   const max = niceMax(Math.max(...buckets.map((b) => sumOf([b], vkey))));
   const out = [];
@@ -100,10 +114,10 @@ function barsSvg(buckets, models, colorOf, vkey, width, minutes, selected, now) 
   }
   // 時刻の目盛は、文字が重ならない切りのよい間隔（分）で置く
   const tick = 60 * ([15, 30, 60, 120, 180, 240].find((m) => ((m * 60) / span) * plotW >= 44) ?? 360);
-  const jst = 9 * 3600;
-  for (let t = Math.ceil((buckets[0].start + jst) / tick) * tick - jst; t <= now; t += tick) {
+  const end = fixed ? from + span : now;
+  for (let t = Math.ceil((buckets[0].start + JST) / tick) * tick - JST; t <= end; t += tick) {
     const x = LEFT + xOf(t);
-    if (x < LEFT + 14 || x + 15 > width) continue;
+    if (x < LEFT + (fixed ? 0 : 14) || x + 15 > width) continue;
     out.push(`<text x="${x.toFixed(2)}" y="${HEIGHT - 5}" text-anchor="middle">${hhmm(t)}</text>`);
   }
   out.push(`<svg x="${LEFT}" y="0" width="${plotW}" height="${HEIGHT}">`);
@@ -167,7 +181,8 @@ function chartData({ timeline, body }, hours) {
   };
 }
 
-export function buildRealtime(report, { hours, selected, width }) {
+// parts は描く部品。"kpis"（合計）、"bars"（棒グラフと内訳）、省くと両方
+export function buildRealtime(report, { hours, selected, width, parts = "" }) {
   const { timeline } = report;
   const { minutes, buckets, colorOf } = chartData(report, hours);
   const inRange = toBuckets(timeline, hours, 1);
@@ -177,18 +192,20 @@ export function buildRealtime(report, { hours, selected, width }) {
   const both = (fn) =>
     METRICS.map(([key, vkey]) => `<span data-total="${key}"${key === "tokens" ? "" : " hidden"}>${fn(vkey)}</span>`).join("");
   const lastHour = toBuckets(timeline, 1, 1);
-  const kpis = [[`直近${hours}時間`, both((v) => fmt(sumOf(inRange, v), v))]];
+  const kpis = [[hours === TODAY ? "今日" : `直近${hours}時間`, both((v) => fmt(sumOf(inRange, v), v))]];
   if (hours !== 1) kpis.push(["直近1時間", both((v) => fmt(sumOf(lastHour, v), v))]);
   const starts = timeline.rows.filter((r) => r.total_tokens > 0).map((r) => r.start);
   kpis.push(["最後の利用", starts.length ? hhmm(Math.max(...starts)) : "なし"]);
 
+  const kpisHtml = `<div class="rt-kpis">${kpis.map(([k, v]) => `<div><small>${k}</small><strong>${v}</strong></div>`).join("")}</div>`;
+  if (parts === "kpis") return kpisHtml;
   return (
-    `<div class="rt-kpis">${kpis.map(([k, v]) => `<div><small>${k}</small><strong>${v}</strong></div>`).join("")}</div>` +
+    (parts === "bars" ? "" : kpisHtml) +
     `<div class="chart seg"><div class="pie-title">${minutes}分ごとの` +
     `<span data-total="tokens">利用量</span><span data-total="cost" hidden>金額</span></div>` +
     (used.size
       ? `<div class="rt-legend">${models.map((m) => `<span><i style="background:${colorOf[displayName(m)]}"></i>${esc(displayName(m))}</span>`).join("")}</div>` +
-        METRICS.map(([key, vkey]) => `<div data-line="${key}"${key === "tokens" ? "" : " hidden"}>${barsSvg(buckets, models, colorOf, vkey, width, minutes, selected, timeline.now)}</div>`).join("")
+        METRICS.map(([key, vkey]) => `<div data-line="${key}"${key === "tokens" ? "" : " hidden"}>${barsSvg(buckets, models, colorOf, vkey, width, { minutes, hours, selected, now: timeline.now })}</div>`).join("")
       : `<p class="rt-note">この期間の利用はありません。</p>`) +
     `</div>${used.size ? `<div class="chart seg rt-detail" aria-live="polite">${detail(buckets, selected, colorOf, minutes)}</div>` : ""}`
   );
@@ -196,8 +213,7 @@ export function buildRealtime(report, { hours, selected, width }) {
 
 // ---------- ブラウザ側の状態と操作 ----------
 
-let panel = null;
-let view = null; // 更新のたびに描き直す部分。操作の列は入力が途切れないよう外に置く
+let tabs = null;
 let current = null;
 let selected = null; // 選択中の棒の開始時刻（epoch 秒）
 let hours = DEFAULT_HOURS;
@@ -207,32 +223,54 @@ let waiting = false;
 let shown = null; // いま画面に描かれているデータ（押している間の current より古いことがある）
 let scrubData = null; // なぞっている間に使う棒と色
 
-// .chart の内側の余白と枠（左右 13px ずつ）を引いた幅で描く
-const chartWidth = () => Math.max(panel.parentElement.clientWidth - 26, 240);
+// 更新のたびに描き直す部分。操作の列は入力が途切れないよう外に置く
+const views = () => tabs.querySelectorAll(".rt-view");
 
-function draw(focusChart = false) {
-  panel.querySelectorAll("[data-rt-hours]").forEach((b) => {
-    const on = Number(b.dataset.rtHours) === hours;
+const build = (view) =>
+  buildRealtime(current, {
+    hours,
+    selected,
+    // .chart の内側の余白と枠（左右 13px ずつ）を引いた幅で描く。隠れている
+    // 間は幅を測れないため仮の幅で描き、タブを開いたときに描き直す
+    width: Math.max((view.clientWidth || tabs.clientWidth) - 26, 240),
+    parts: view.dataset.rtParts,
+  });
+
+const focusChart = (view) => view?.querySelector("[data-line]:not([hidden]) .rt-svg")?.focus();
+const focusedView = () => document.activeElement?.closest(".rt-svg")?.closest(".rt-view");
+
+const rangeButtons = () =>
+  `<div class="rt-ranges" role="group" aria-label="表示する期間">` +
+  RANGES.map(([h]) => `<button type="button" data-rt-hours="${h}">${h === TODAY ? "今日" : `${h}時間`}</button>`).join("") +
+  `</div>`;
+
+// カスタムに置く部品の入れ物。中身は drawRealtime が描く
+export const realtimePart = (part) => `${rangeButtons()}<div class="rt-view" data-rt-parts="${part}"></div>`;
+
+// 描き直す。focusIn を渡すと、その中のグラフへキーボードの操作位置を戻す
+export function drawRealtime(focusIn = null) {
+  tabs.querySelectorAll("[data-rt-hours]").forEach((b) => {
+    const on = b.dataset.rtHours === String(hours);
     b.classList.toggle("active", on);
     b.setAttribute("aria-pressed", String(on));
   });
   if (!current) return;
   if (!current.timeline) {
-    view.innerHTML = `<p class="rt-note">直近の利用を取得できませんでした。</p>`;
+    for (const view of views()) view.innerHTML = `<p class="rt-note">直近の利用を取得できませんでした。</p>`;
     return;
   }
   shown = current;
-  view.innerHTML = buildRealtime(current, { hours, selected, width: chartWidth() });
+  for (const view of views()) view.innerHTML = build(view);
   window.applyReportState();
-  if (focusChart) panel.querySelector("[data-line]:not([hidden]) .rt-svg")?.focus();
+  focusChart(focusIn);
 }
 
-function moveSelection(delta) {
-  const starts = [...panel.querySelectorAll("[data-line]:not([hidden]) [data-rt-start]")].map((e) => Number(e.dataset.rtStart));
+function moveSelection(svg, delta) {
+  const starts = [...svg.querySelectorAll("[data-rt-start]")].map((e) => Number(e.dataset.rtStart));
   const i = starts.indexOf(selected);
   const next = i < 0 ? starts.length - 1 : Math.min(Math.max(i + delta, 0), starts.length - 1);
   selected = starts[next];
-  draw(true);
+  drawRealtime(svg.closest(".rt-view"));
 }
 
 // 指の位置の棒を選ぶ。触れているグラフを差し替えると操作が途切れるため、
@@ -245,39 +283,49 @@ function selectAt(svg, clientX) {
   const i = Math.min(Math.max(Math.floor((clientX - left) / slot), 0), buckets.length - 1);
   if (buckets[i].start === selected) return;
   selected = buckets[i].start;
-  view.querySelectorAll(".rt-svg").forEach((el) => {
+  tabs.querySelectorAll(".rt-svg").forEach((el) => {
     const hit = el.querySelector(`[data-rt-start="${selected}"]`);
     const mark = el.querySelector(".sel");
     for (const name of ["x", "width"]) mark.setAttribute(name, hit.getAttribute(name));
   });
-  const box = view.querySelector(".rt-detail");
-  holdHeight(box);
-  setDetail(box, detail(buckets, selected, colorOf, minutes));
+  tabs.querySelectorAll(".rt-detail").forEach((box) => {
+    holdHeight(box);
+    setDetail(box, detail(buckets, selected, colorOf, minutes));
+  });
 }
 
+const parseRange = (value) => RANGES.find(([h]) => String(h) === value)?.[0];
+
 // 枠と操作の列を置く。データが届く前に1回だけ呼ぶ
-export function mountRealtime(tabs) {
+export function mountRealtime(root) {
+  tabs = root;
   try {
-    const saved = Number(localStorage.getItem(RANGE_KEY));
-    if (RANGES.some(([h]) => h === saved)) hours = saved;
+    hours = parseRange(localStorage.getItem(RANGE_KEY)) ?? hours;
   } catch {
     // 保存できない環境では毎回既定の期間で始める
   }
-  panel = document.createElement("div");
+  const panel = document.createElement("div");
   panel.className = "panel panel-realtime";
   panel.innerHTML =
-    `<div class="rt-bar"><div class="rt-ranges" role="group" aria-label="表示する期間">` +
-    RANGES.map(([h]) => `<button type="button" data-rt-hours="${h}">${h}時間</button>`).join("") +
-    `</div><label class="rt-interval">更新 <input type="number" id="interval" aria-label="更新間隔（秒）" inputmode="numeric" min="1" max="3600" step="1"> 秒</label></div>` +
+    `<div class="rt-bar">${rangeButtons()}<label class="rt-interval">更新 <input type="number" id="interval" aria-label="更新間隔（秒）" inputmode="numeric" min="1" max="3600" step="1"> 秒</label></div>` +
     `<div class="rt-view"></div>`;
-  view = panel.querySelector(".rt-view");
   tabs.append(panel);
-  const gesture = mountScrub(view, ".rt-svg", {
+  const gesture = mountScrub(tabs, ".rt-svg", {
     start: () => { scrubData = chartData(shown, hours); },
     move: selectAt,
-    end: () => releaseHeight(view.querySelector(".rt-detail")),
+    end: () => tabs.querySelectorAll(".rt-detail").forEach(releaseHeight),
   });
-  panel.addEventListener("pointerdown", () => { pressing = true; });
+  tabs.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".rt-view")) pressing = true;
+  });
+  onTap((target) => {
+    // 棒グラフと、その内訳の枠の中は対象外
+    if (selected === null || target.closest(".rt-view .chart")) return null;
+    return () => {
+      selected = null;
+      drawRealtime();
+    };
+  });
   for (const type of ["pointerup", "pointercancel"]) {
     // click は指を離した少し後に届くため、それを待ってから描く
     window.addEventListener(type, () => {
@@ -289,38 +337,41 @@ export function mountRealtime(tabs) {
       }, 50);
     });
   }
-  panel.addEventListener("click", (e) => {
+  tabs.addEventListener("click", (e) => {
     const range = e.target.closest("[data-rt-hours]");
     const bar = e.target.closest("[data-rt-start]");
     if (range) {
-      hours = Number(range.dataset.rtHours);
+      hours = parseRange(range.dataset.rtHours);
       selected = null;
       try {
         localStorage.setItem(RANGE_KEY, String(hours));
       } catch {
         // 保存できなくても表示は切り替える
       }
-      draw();
+      drawRealtime();
     } else if (bar && !gesture.dragged()) {
       const start = Number(bar.dataset.rtStart);
       selected = selected === start ? null : start; // もう一度押すと解除
-      draw();
+      drawRealtime();
     }
   });
-  panel.addEventListener("keydown", (e) => {
-    if (!e.target.closest(".rt-svg")) return;
-    if (e.key === "ArrowLeft") moveSelection(-1);
-    else if (e.key === "ArrowRight") moveSelection(1);
-    else return;
+  tabs.addEventListener("keydown", (e) => {
+    const svg = e.target.closest(".rt-svg");
+    const delta = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!svg || !delta) return;
+    moveSelection(svg, delta);
     e.preventDefault();
   });
   let lastWidth = tabs.clientWidth;
   window.addEventListener("resize", () => {
     if (tabs.clientWidth === lastWidth) return;
     lastWidth = tabs.clientWidth;
-    draw();
+    drawRealtime();
   });
-  draw();
+  document.addEventListener("change", (e) => {
+    if (e.target.name === "period") drawRealtime();
+  });
+  drawRealtime();
 }
 
 export function showRealtime(report) {
@@ -334,21 +385,23 @@ function redraw() {
   waiting = false;
   const { timeline, body } = current;
   const next = JSON.stringify([timeline && [Math.floor(timeline.now / 60), timeline.rows], body]);
-  const onChart = !!document.activeElement?.closest(".rt-svg");
+  const focused = focusedView();
   if (next === drawn) {
     // 数字は変わらないので、時間の経過に合わせてグラフだけを流す
-    if (timeline) slide(onChart);
+    if (timeline) slide(focused);
     return;
   }
   drawn = next;
-  draw(onChart);
+  drawRealtime(focused);
 }
 
-function slide(focusChart) {
+function slide(focused) {
   shown = current;
-  const next = document.createElement("div");
-  next.innerHTML = buildRealtime(current, { hours, selected, width: chartWidth() });
-  const charts = next.querySelectorAll(".rt-svg");
-  view.querySelectorAll(".rt-svg").forEach((svg, i) => svg.replaceWith(charts[i]));
-  if (focusChart) view.querySelector("[data-line]:not([hidden]) .rt-svg")?.focus();
+  for (const view of views()) {
+    const next = document.createElement("div");
+    next.innerHTML = build(view);
+    const charts = next.querySelectorAll(".rt-svg");
+    view.querySelectorAll(".rt-svg").forEach((svg, i) => svg.replaceWith(charts[i]));
+  }
+  focusChart(focused);
 }

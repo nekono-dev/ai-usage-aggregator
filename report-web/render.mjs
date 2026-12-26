@@ -1025,6 +1025,34 @@ export function pieChart(window, colorOf, valueKey = "total_tokens") {
   );
 }
 
+// モデル別の横棒だけを単独で置く形。bars は modelBars の出力
+const modelsChart = (bars) =>
+  `<div class="chart seg" data-key="models"><span class="drag-handle">⠿</span>${bars}</div>`;
+
+// 利用割合（利用量／金額の2種類の円グラフ）
+function shareChart(window, colorOf) {
+  return (
+    `<div data-key="share" class="pie-group"><span class="drag-handle">⠿</span>` +
+    `<div class="chart seg" data-pie="tokens"><div class="pie-title">利用割合（利用量）</div>` +
+    `${pieChart(window, colorOf, "total_tokens")}</div>` +
+    `<div class="chart seg" data-pie="cost" hidden><div class="pie-title">利用割合（金額）</div>` +
+    `${pieChart(window, colorOf, "api_equivalent_cost_usd")}</div></div>`
+  );
+}
+
+// 週次・月次のグラフを1つだけ描く（カスタム表示用）。描けないときは空文字
+export function buildPart(body, period, part) {
+  const w = body[period];
+  const colorOf = assignColors(body);
+  if (part === "trend") return trendChart(body, w, trendSeries(body), modelBars(w, colorOf));
+  if (part === "unitprice") return unitPriceChart(w, colorOf);
+  if (part === "daily") return lineChart(w);
+  const hasUsage = modelsOf(w).length > 0;
+  if (part === "models") return hasUsage ? modelsChart(modelBars(w, colorOf)) : "";
+  if (part === "share") return hasUsage ? shareChart(w, colorOf) : "";
+  return "";
+}
+
 // build_html(body, today) 相当。today は Python 版では datetime で
 // タイトル日付（%Y-%m-%d）にのみ使うため、ここでは "YYYY-MM-DD" を受け取る。
 // データ時点の行。スマホで1行に収まるよう、年と説明は省く。collectedAt は app が最後にログを収集した時刻（ISO8601、
@@ -1041,35 +1069,30 @@ export function asOfLine(collectedAt, lastDay, withSeconds = false) {
   return `<p>${at}（週次・月次は ${lastDay.slice(5).replace("-", "/")} まで）</p>`;
 }
 
+// 週次・月次の期間。[body のキー, 表示名, タブの id]
+export const PERIODS = [
+  ["last_7d", "週次", "weekly"],
+  ["last_30d", "月次", "monthly"],
+];
+
 // 週次・月次のグラフ部分。ブラウザ側（public/app.mjs）からも使う
 export function buildPanels(body) {
   const colorOf = assignColors(body);
   const series = trendSeries(body);
   const panels = [];
-  for (const [key, periodLabel, tabId] of [
-    ["last_7d", "週次", "weekly"],
-    ["last_30d", "月次", "monthly"],
-  ]) {
+  for (const [key, periodLabel, tabId] of PERIODS) {
     const w = body[key];
     const parts = [`<h2>${periodLabel}: ${w.from}〜${w.to}</h2>`];
     const bars = modelBars(w, colorOf);
     const tc = trendChart(body, w, series, bars);
     if (tc) parts.push(tc);
     // 日別の実測が無く折れ線を描けないときは、横棒だけを単独で置く
-    else if (bars) {
-      parts.push(`<div class="chart seg" data-key="models"><span class="drag-handle">⠿</span>${bars}</div>`);
-    }
+    else if (bars) parts.push(modelsChart(bars));
     const up = unitPriceChart(w, colorOf);
     if (up) parts.push(up);
     const lc = lineChart(w);
     if (lc) parts.push(lc);
-    parts.push(
-      `<div data-key="share" class="pie-group"><span class="drag-handle">⠿</span>` +
-        `<div class="chart seg" data-pie="tokens"><div class="pie-title">利用割合（利用量）</div>` +
-        `${pieChart(w, colorOf, "total_tokens")}</div>` +
-        `<div class="chart seg" data-pie="cost" hidden><div class="pie-title">利用割合（金額）</div>` +
-        `${pieChart(w, colorOf, "api_equivalent_cost_usd")}</div></div>`,
-    );
+    parts.push(shareChart(w, colorOf));
     panels.push(`<div class="panel panel-${tabId}">${parts.join("")}</div>`);
   }
 
@@ -1077,7 +1100,7 @@ export function buildPanels(body) {
 }
 
 // ページ全体の枠。head / tail は Web アプリ版だけが使う追加分
-function page({ title, asOf, panels, head = "", tail = "", realtime = false }) {
+function page({ title, asOf, panels, head = "", tail = "", webApp = false }) {
   return `<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <title>${title}</title>
@@ -1176,10 +1199,10 @@ body{background:#121212;color:#e8e8e8}
 <p>金額は API 換算の参考値。</p>
 ${asOf}
 <div class="tabs">
-${realtime ? `<input type="radio" name="period" id="tab-realtime" checked>\n` : ""}<input type="radio" name="period" id="tab-weekly"${realtime ? "" : " checked"}>
+${webApp ? `<input type="radio" name="period" id="tab-custom">\n<input type="radio" name="period" id="tab-realtime" checked>\n` : ""}<input type="radio" name="period" id="tab-weekly"${webApp ? "" : " checked"}>
 <input type="radio" name="period" id="tab-monthly">
 <div class="controls">
-<div class="tab-labels">${realtime ? `<label for="tab-realtime">リアルタイム</label>` : ""}<label for="tab-weekly">週次</label><label for="tab-monthly">月次</label></div>
+<div class="tab-labels">${webApp ? `<label for="tab-custom">カスタム</label><label for="tab-realtime">日次</label>` : ""}<label for="tab-weekly">週次</label><label for="tab-monthly">月次</label></div>
 <div class="metric-btns"><button type="button" data-metric="tokens" class="active">利用量</button><button type="button" data-metric="cost">金額</button></div>
 </div>
 ${panels}
@@ -1197,7 +1220,7 @@ export function buildHtml(body, titleDate, collectedAt = null) {
   });
 }
 
-// リアルタイム表示（realtime.mjs）の見た目。Web アプリ版だけが使う
+// 日次（realtime.mjs）の見た目。Web アプリ版だけが使う
 const REALTIME_CSS = `#tab-realtime:checked ~ .panel-realtime{display:block}
 #tab-realtime:checked ~ .controls label[for='tab-realtime']{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
 .rt-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
@@ -1245,11 +1268,50 @@ body .metric-btns button{margin-left:4px}
 }
 `;
 
+// カスタム（custom.mjs）の見た目。Web アプリ版だけが使う。
+// 狭い画面では半幅の指定によらず縦1列に並べる
+const CUSTOM_CSS = `#tab-custom:checked ~ .panel-custom{display:block}
+#tab-custom:checked ~ .controls label[for='tab-custom']{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
+.panel-custom button{padding:5px 12px;border:1px solid #ccc;border-radius:999px;background:transparent;color:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.panel-custom button.active{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
+.panel-custom button:disabled{opacity:.35;cursor:default}
+.cd-bar{display:flex;align-items:center;gap:10px;margin:0 0 8px}
+.cd-bar p{flex:1;margin:0;font-size:12px;color:#666}
+.cd-bar button{margin-left:auto}
+.cd-parts{border:1px dashed #bbb;border-radius:8px;padding:8px 12px;margin:0 0 12px}
+.cd-parts > div{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0}
+.cd-parts b{font-size:12px;width:2.6em}
+.cd-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.cd-tile{min-width:0}
+.cd-wide{grid-column:1/-1}
+.cd-tile .seg{margin:4px 0}
+.cd-tile .rt-ranges{flex-wrap:wrap;margin:4px 0 6px}
+.cd-head{display:flex;align-items:center;gap:6px;min-height:20px;font-size:12px;color:#666}
+.cd-head > span:first-of-type{margin-right:auto}
+.cd-head button{padding:4px 10px}
+.cd-grip{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;font-size:18px;line-height:1;padding:8px 10px 8px 4px;color:#888}
+.cd-editing .cd-tile{border:1px dashed #bbb;border-radius:8px;padding:4px 8px}
+.cd-editing .cd-drag{opacity:.55;outline:2px solid #2563eb}
+@media (max-width:640px){
+.cd-grid{grid-template-columns:minmax(0,1fr)}
+.panel-custom [data-cd-width]{display:none}
+}
+@media (max-width:480px){
+.cd-tile .rt-ranges button{padding:5px 8px;font-size:11px}
+}
+@media (prefers-color-scheme:dark){
+#tab-custom:checked ~ .controls label[for='tab-custom'],.panel-custom button.active{background:#fff;color:#000;border-color:#fff}
+.panel-custom button{border-color:#555}
+.cd-bar p,.cd-head{color:#aaa}
+.cd-parts,.cd-editing .cd-tile{border-color:#555}
+}
+`;
+
 // Web アプリ版の枠。データは public/app.mjs が /api/report から取って描く
 export function buildShell() {
   return page({
     title: "AI利用量",
-    realtime: true,
+    webApp: true,
     // Cloudflare Access の内側でも読めるよう、manifest は Cookie 付きで取得させる
     head: `<meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
@@ -1262,7 +1324,7 @@ export function buildShell() {
 #status{display:flex;align-items:center;gap:10px;min-height:32px;font-size:13px}
 #status button{padding:4px 14px;border:1px solid #999;border-radius:999px;background:transparent;color:inherit;font-size:13px;cursor:pointer}
 #status button:disabled{opacity:.5}
-${REALTIME_CSS}</style>
+${REALTIME_CSS}${CUSTOM_CSS}</style>
 `,
     asOf: `<div id="as-of"><p>データを読み込んでいます…</p></div>
 <div id="status"><button type="button" id="refresh">更新</button><span id="message" role="status"></span></div>

@@ -145,7 +145,7 @@ curl -H "Authorization: Bearer $APP_API_KEY" \
 
 直近 `hours` 時間（1〜48、既定24）の利用を、`bucket_minutes` 分（1〜60、
 既定1）ごと・モデル別に返します。`now` / `from` / `start` は epoch 秒で、
-利用のない区切りは含みません。リアルタイム表示が使います。
+利用のない区切りは含みません。レポート画面の日次タブが使います。
 
 ```json
 {"now":1798218000,"from":1798131600,"bucket_sec":60,

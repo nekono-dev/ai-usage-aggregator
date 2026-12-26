@@ -1,10 +1,11 @@
 // 画面の更新役。/api/report からデータを取り、グラフ部分だけを差し替える。
 // 通信できないときは、この端末に保存した前回のデータを表示する。
-// リアルタイム表示の更新間隔は画面で指定でき（1秒〜）、端末ごとに記憶する。
+// 日次の更新間隔は画面で指定でき（1秒〜）、端末ごとに記憶する。
 // 1分より短いときは、直近分だけを /api/realtime から取り直す。
 // 週次・月次は前日までの集計なので、指定によらず1分ごとに取り直す。
 import { asOfLine, buildPanels } from "/render.mjs";
-import { mergeTimeline, mountRealtime, showRealtime } from "/realtime.mjs";
+import { customBusy, customHasDaily, mountCustom, showCustom } from "/custom.mjs";
+import { drawRealtime, mergeTimeline, mountRealtime, showRealtime } from "/realtime.mjs";
 import { applyTrend, mountTrend, trendPressed } from "/trend.mjs";
 
 const API = "/api/report";
@@ -23,8 +24,15 @@ const message = document.getElementById("message");
 const button = document.getElementById("refresh");
 mountRealtime(tabs);
 mountTrend(tabs);
+// 配置を変えるたびに、置き直したグラフへ中身と選択状態を反映する
+mountCustom(tabs, () => {
+  drawRealtime();
+  window.applyReportState();
+  applyTrend(shownReport.body);
+});
 const intervalInput = document.getElementById("interval");
 const realtimeTab = document.getElementById("tab-realtime");
+const customTab = document.getElementById("tab-custom");
 
 let shownBody = null; // 表示中のデータ（変化が無ければ描き直さない）
 let shownReport = null;
@@ -44,13 +52,12 @@ function show(report) {
   // 週次・月次を先に置く。推移のモデルのボタンが無いうちに
   // applyReportState が動くと、復元した選択がトータルへ戻るため
   const body = JSON.stringify(report.body);
-  // グラフをなぞっている間は差し替えず、次の更新に回す
-  if (body !== shownBody && !trendPressed()) {
+  // グラフをなぞったり並べ替えたりしている間は差し替えず、次の更新に回す
+  if (body !== shownBody && !trendPressed() && !customBusy()) {
     const html = buildPanels(report.body);
-    tabs.querySelectorAll(".panel:not(.panel-realtime)").forEach((p) => p.remove());
+    tabs.querySelectorAll(".panel-weekly,.panel-monthly").forEach((p) => p.remove());
     tabs.insertAdjacentHTML("beforeend", html);
-    window.applyReportState();
-    applyTrend(report.body);
+    showCustom(report.body);
     shownBody = body;
   }
   showRealtime(report);
@@ -65,7 +72,7 @@ function restoreView() {
   } catch {
     // 読めない環境では既定の表示で始める
   }
-  const tab = ["tab-realtime", "tab-weekly", "tab-monthly"].find((id) => id === saved?.tab);
+  const tab = ["tab-custom", "tab-realtime", "tab-weekly", "tab-monthly"].find((id) => id === saved?.tab);
   if (tab) document.getElementById(tab).checked = true;
   if (["tokens", "cost"].includes(saved?.metric)) window.curMetric = saved.metric;
   if (typeof saved?.trend === "string") window.trendSel = saved.trend;
@@ -170,7 +177,8 @@ async function refresh(recentOnly = false) {
 function refreshIfStale() {
   if (document.hidden || loading) return;
   const now = Date.now();
-  const sec = realtimeTab.checked ? intervalSec : FULL_SEC;
+  const showsDaily = realtimeTab.checked || (customTab.checked && customHasDaily());
+  const sec = showsDaily ? intervalSec : FULL_SEC;
   const passed = (since, sec) => now - since >= sec * 1000;
   if (failed) {
     if (passed(lastAny, RETRY_SEC)) refresh();
