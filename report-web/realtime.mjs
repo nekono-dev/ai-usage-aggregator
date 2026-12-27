@@ -8,6 +8,7 @@
 // 同じ選択で薄くなる。
 import { GROUPS, assignColors, barRows, displayName, groupOf, legendClear, legendItem } from "./render.mjs";
 import { holdHeight, mountScrub, onTap, releaseHeight, setDetail } from "./scrub.mjs";
+import { getLayout, patchLayout } from "./layout.mjs";
 
 const TODAY = "today";
 const JST = 9 * 3600;
@@ -15,7 +16,6 @@ const DAY = 24 * 3600;
 // [時間（または今日）, 棒の刻み（分）]。棒が36〜60本になるようにする
 export const RANGES = [[TODAY, 30], [1, 1], [3, 5], [6, 10], [12, 20], [24, 30]];
 const DEFAULT_HOURS = 6;
-const RANGE_KEY = "usage-report-realtime-hours";
 const METRICS = [["tokens", "total_tokens"], ["cost", "api_equivalent_cost_usd"]];
 const HEIGHT = 190;
 const LEFT = 38;
@@ -298,11 +298,7 @@ const parseRange = (value) => RANGES.find(([h]) => String(h) === value)?.[0];
 // タブのすぐ下に1つだけ置く。データが届く前に1回だけ呼ぶ
 export function mountRealtime(root) {
   tabs = root;
-  try {
-    hours = parseRange(localStorage.getItem(RANGE_KEY)) ?? hours;
-  } catch {
-    // 保存できない環境では毎回既定の期間で始める
-  }
+  hours = parseRange(String(getLayout().realtimeHours ?? "")) ?? hours;
   const panel = document.createElement("div");
   panel.className = "panel panel-realtime";
   panel.innerHTML = `<div class="rt-view"></div>`;
@@ -346,11 +342,7 @@ export function mountRealtime(root) {
     if (range) {
       hours = parseRange(range.dataset.rtHours);
       selected = null;
-      try {
-        localStorage.setItem(RANGE_KEY, String(hours));
-      } catch {
-        // 保存できなくても表示は切り替える
-      }
+      patchLayout({ realtimeHours: hours });
       drawRealtime();
     } else if (bar && !gesture.dragged()) {
       const start = Number(bar.dataset.rtStart);

@@ -1,20 +1,25 @@
 // 画面の更新役。/api/report からデータを取り、グラフ部分だけを差し替える。
 // 通信できないときは、この端末に保存した前回のデータを表示する。
-// 日次の更新間隔は画面で指定でき（1秒〜）、端末ごとに記憶する。
+// 日次の更新間隔は画面で指定でき（1秒〜）、サーバ側に記憶する。
 // 1分より短いときは、直近分だけを /api/realtime から取り直す。
 // 週次・月次は前日までの集計なので、指定によらず1分ごとに取り直す。
 import { asOfLine, buildPanels } from "/render.mjs";
 import { customBusy, customHasDaily, mountCustom, showCustom } from "/custom.mjs";
 import { drawRealtime, mergeTimeline, mountRealtime, showRealtime } from "/realtime.mjs";
 import { applyTrend, mountTrend, trendPressed } from "/trend.mjs";
+import { getLayout, initLayout, patchLayout, retryLayoutSave } from "/layout.mjs";
+
+// レイアウト情報（カスタム配置、並び、表示設定）はサーバ側から読み、
+// 旧 localStorage 値は初回だけ移行する。部品を置く前に読み終える
+await initLayout();
+window.reportLayout = getLayout();
+window.saveReportLayout = patchLayout;
 
 const API = "/api/report";
 const DATA_CACHE = "report-data";
 const RECENT_API = "/api/realtime";
 const FULL_SEC = 60; // 全体を取り直す最短の間隔。app の定期収集（既定1分）に合わせる
 const RETRY_SEC = 5; // 失敗したあと、取り直すまでの間隔
-const INTERVAL_KEY = "usage-report-refresh-sec";
-const VIEW_KEY = "usage-report-view"; // 最後に見ていたタブ・利用量／金額・推移のモデル
 const MIN_SEC = 1;
 const MAX_SEC = 3600;
 
@@ -66,12 +71,7 @@ function show(report) {
 // 前回見ていた表示に戻す。curMetric / legendSel は render.mjs の
 // 操作スクリプトが持つ選択状態
 function restoreView() {
-  let saved = null;
-  try {
-    saved = JSON.parse(localStorage.getItem(VIEW_KEY));
-  } catch {
-    // 読めない環境では既定の表示で始める
-  }
+  const saved = getLayout().view;
   const tab = ["tab-custom", "tab-realtime", "tab-weekly", "tab-monthly"].find((id) => id === saved?.tab);
   if (tab) document.getElementById(tab).checked = true;
   if (["tokens", "cost"].includes(saved?.metric)) window.curMetric = saved.metric;
@@ -79,19 +79,26 @@ function restoreView() {
   if (Array.isArray(saved?.trend)) window.legendSel.trend = saved.trend.filter((k) => typeof k === "string");
   else if (typeof saved?.trend === "string") window.legendSel.trend = [saved.trend];
   if (!window.legendSel.trend.length) window.legendSel.trend = ["__all__"];
+  // 凡例の複数選択（推移以外も含む）
+  if (saved?.legend && typeof saved.legend === "object") {
+    for (const [scope, keys] of Object.entries(saved.legend)) {
+      if (Array.isArray(keys)) {
+        window.legendSel[scope] = keys.filter((k) => typeof k === "string");
+      }
+    }
+  }
   window.showMetric();
 }
 
 function saveView() {
   const tab = document.querySelector('input[name="period"]:checked').id;
-  try {
-    localStorage.setItem(
-      VIEW_KEY,
-      JSON.stringify({ tab, metric: window.curMetric, trend: window.legendSel.trend }),
-    );
-  } catch {
-    // 保存できなくても表示は切り替わる
-  }
+  const legend = Object.fromEntries(
+    Object.entries(window.legendSel).map(([scope, keys]) => [scope, [...keys]]),
+  );
+  patchLayout({
+    view: { tab, metric: window.curMetric, trend: [...window.legendSel.trend], legend },
+  });
+  window.reportLayout = getLayout();
 }
 
 async function request(url) {
@@ -200,20 +207,12 @@ function parseInterval(value) {
   return value && Number.isFinite(sec) ? Math.min(Math.max(sec, MIN_SEC), MAX_SEC) : null;
 }
 
-try {
-  intervalSec = parseInterval(localStorage.getItem(INTERVAL_KEY)) ?? FULL_SEC;
-} catch {
-  // 保存できない環境では毎回既定の間隔で始める
-}
+intervalSec = parseInterval(String(getLayout().refreshSec ?? "")) ?? FULL_SEC;
 intervalInput.value = intervalSec;
 intervalInput.addEventListener("change", () => {
   intervalSec = parseInterval(intervalInput.value) ?? intervalSec;
   intervalInput.value = intervalSec;
-  try {
-    localStorage.setItem(INTERVAL_KEY, String(intervalSec));
-  } catch {
-    // 保存できなくても、開いている間は指定どおりに動く
-  }
+  patchLayout({ refreshSec: intervalSec });
 });
 
 restoreView();
@@ -222,7 +221,7 @@ document.addEventListener("change", (e) => {
 });
 // 選択状態を変える操作スクリプトの方が先に登録されているため、変更後の値が入る
 document.addEventListener("click", (e) => {
-  if (e.target.closest("[data-metric],[data-tchip],[data-legend-clear]")) saveView();
+  if (e.target.closest("[data-metric],[data-legend-item],[data-legend-clear]")) saveView();
 });
 
 button.addEventListener("click", () => {
@@ -230,7 +229,7 @@ button.addEventListener("click", () => {
   else refresh();
 });
 document.addEventListener("visibilitychange", refreshIfStale);
-window.addEventListener("online", () => refresh());
+window.addEventListener("online", () => { retryLayoutSave(); refresh(); });
 setInterval(refreshIfStale, 100); // 期限が来ているかの確認（通信はしない）
 refresh();
 

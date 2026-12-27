@@ -1,11 +1,11 @@
 // カスタム。日次・週次・月次のグラフから好きなものを選び、1画面に並べる。
-// 配置（並び順と幅）は端末ごとに localStorage へ保存する。
+// 配置（並び順と幅）はサーバ側へ保存し、端末をまたいで共有する。
 // グラフの中身は render.mjs / realtime.mjs のものをそのまま使い、
 // 日付や時間帯の選択は各タブと共有する。
 import { PERIODS, buildPart } from "./render.mjs";
 import { realtimePart } from "./realtime.mjs";
+import { getLayout, patchLayout } from "./layout.mjs";
 
-const LAYOUT_KEY = "usage-report-dashboard";
 const DAILY = "today"; // 日次の部品の期間名。週次・月次は PERIODS のキーを使う
 // [部品, 表示名, 追加した直後に全幅にするか]
 const DAILY_PARTS = [["kpis", "合計", true], ["bars", "時間帯別", true]];
@@ -40,7 +40,7 @@ let drag = null;
 
 function load() {
   try {
-    const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY));
+    const saved = getLayout().dashboard;
     if (!Array.isArray(saved)) return [];
     // 無くなった部品や重複は捨てる
     const seen = new Set();
@@ -53,11 +53,7 @@ function load() {
 }
 
 function save() {
-  try {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
-  } catch {
-    // 保存できなくても、開いている間は指定どおりに並ぶ
-  }
+  patchLayout({ dashboard: layout });
 }
 
 const shortDate = (iso) => iso.slice(5).replace("-", "/");

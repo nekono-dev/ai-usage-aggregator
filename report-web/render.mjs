@@ -1020,8 +1020,10 @@ document.addEventListener('click', function (e) {
   }
   // グラフ部分を描いた直後に呼ぶ。並び順と選択中の表示を反映する
   window.applyReportState = function () {
-    var saved = null;
-    try { saved = JSON.parse(localStorage.getItem(ORDER_KEY)); } catch (e) {}
+    var saved = window.reportLayout ? window.reportLayout.chartOrder : null;
+    if (!Array.isArray(saved) && !window.reportLayout) {
+      try { saved = JSON.parse(localStorage.getItem(ORDER_KEY)); } catch (e) {}
+    }
     if (Array.isArray(saved)) {
       document.querySelectorAll('.panel').forEach(function (p) { applyOrderTo(p, saved); });
     }
@@ -1087,7 +1089,13 @@ document.addEventListener('click', function (e) {
     d.item.classList.remove('drag-float');
     d.item.style.width = d.item.style.left = d.item.style.top = '';
     var order = items(d.panel).map(function (el) { return el.getAttribute('data-key'); });
-    try { localStorage.setItem(ORDER_KEY, JSON.stringify(order)); } catch (e) {}
+    if (window.saveReportLayout) {
+      window.reportLayout = window.reportLayout || {};
+      window.reportLayout.chartOrder = order;
+      window.saveReportLayout({ chartOrder: order });
+    } else {
+      try { localStorage.setItem(ORDER_KEY, JSON.stringify(order)); } catch (e) {}
+    }
     document.querySelectorAll('.panel').forEach(function (p) {
       if (p !== d.panel) applyOrderTo(p, order);
     });

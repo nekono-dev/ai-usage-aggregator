@@ -153,6 +153,16 @@ curl -H "Authorization: Bearer $APP_API_KEY" \
           "total_tokens":123456,"api_equivalent_cost_usd":0.12}]}
 ```
 
+### GET / PUT /v1/report-layout
+
+レポート画面のレイアウト情報（カスタム配置、グラフの並び、見ていたタブ、
+利用量／金額、凡例の選択、日次の期間と更新間隔）を SQLite に保存し、
+端末をまたいで共有します。未保存のとき `layout` は `null` です。
+PUT は `{"patch": {...}}` の項目単位更新で、渡した項目だけを置き換えます。
+別端末で別の項目を変えても上書きし合わず、同じ項目は後から届いた値が
+残ります。`create_only: true` は旧 localStorage 値の移行用で、既に
+保存済みなら何も変えず現行値を返します。
+
 ### GET /v1/summary
 
 直近7日 / 30日の合計とモデル別内訳を返します。日次レポート用に主に使う想定です。
