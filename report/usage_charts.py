@@ -282,7 +282,7 @@ def _bar_rows(ms: list[dict], vkey: str, color_of: dict) -> str:
         cls = "in" if w >= 40 else "out"
         label = fmt_m(m[vkey]) if vkey == "total_tokens" else f"${m[vkey]:,.2f}"
         parts.append(
-            f'<div class="row">'
+            f'<div class="row" data-legend-series="{m["model"]}">'
             f'<span class="rbar"><span class="rtrack">'
             f'<i style="width:{w:.1f}%;background:{color}"></i></span>'
             f'<span class="rname {cls}" style="left:{"6px" if cls == "in" else f"{w:.1f}%"}">{name}</span>'
@@ -369,7 +369,22 @@ def _fmt_contrib(v: float) -> str:
     return f"${v:.3f}" if v >= 0.01 else f"${v:.4f}"
 
 
-def unit_price_chart(window: dict, color_of: dict) -> str:
+def _legend_item(key: str, color: str, label: str, extra: str = "") -> str:
+    """凡例の1項目（複数選択のボタン）。押すたびに選択へ加わり、外れる。
+    選択の反映は SORT_SCRIPT の applyLegend が行う。"""
+    return (f'<button type="button" class="legend-item" '
+            f'data-legend-item="{key}" aria-pressed="false">'
+            f'<span class="legend-check" aria-hidden="true"></span>'
+            f'<i style="background:{color}"></i><span>{label}</span>{extra}</button>')
+
+
+def _legend_clear(label: str = "すべて表示") -> str:
+    return (f'<button type="button" class="legend-clear" '
+            f'data-legend-clear hidden>{label}</button>')
+
+
+def unit_price_chart(window: dict, color_of: dict,
+                     scope: str = "unitprice") -> str:
     """モデル別単価グラフ。実効単価（$/1Mトークン）の安い順に並べ、
     行を開くとカテゴリ別の単価寄与が見える二段構え。単価は金額ベース
     固定で、利用量／金額の指標切替の対象外。"""
@@ -395,12 +410,12 @@ def unit_price_chart(window: dict, color_of: dict) -> str:
         return ""
     items.sort(key=lambda x: x["eff"])
     mx = max(i["eff"] for i in items) or 1
-    legend = "".join(f'<span><i style="background:{c}"></i>{n}</span>'
-                     for _i, n, c in CATS)
-    parts = ['<div class="chart seg" data-key="unitprice">'
+    legend = "".join(_legend_item(cid, c, n) for cid, n, c in CATS)
+    parts = [f'<div class="chart seg" data-key="unitprice" '
+             f'data-legend-root="{scope}">'
              '<span class="drag-handle">⠿</span>'
              '<div class="pie-title">モデル別単価（$/1M）</div>'
-             f'<div class="cat-legend">{legend}</div>'
+             f'<div class="cat-legend">{legend}{_legend_clear()}</div>'
              '<div data-uprice>']
     for it in items:
         w = it["eff"] / mx * 100
@@ -417,7 +432,7 @@ def unit_price_chart(window: dict, color_of: dict) -> str:
                 lab = (f'<span class="up-dval out" '
                        f'style="left:calc({cw:.1f}% + 6px)">{val}</span>')
             drows.append(
-                f'<div class="up-drow">'
+                f'<div class="up-drow" data-legend-series="{cid}">'
                 f'<span class="up-chip" style="background:{ccol}"></span>'
                 f'<span class="up-track">'
                 f'<i style="width:{cw:.1f}%;background:{ccol}"></i>{lab}'
@@ -664,9 +679,10 @@ def _trend_values(per_day: dict, dates: list, sel_id: str, vkey: str) -> list:
 def trend_chart(body: dict, window: dict, series: list[dict], bars: str = "") -> str:
     """モデル別推移の折れ線グラフ（前週／前月との比較）。
 
-    ブロック内のチップ（横スクロール）で系列を切り替える。実線が
-    当期間、破線が前期間（同じ日数だけ前）で、凡例は置かない。
-    系列×指標の SVG を全て描画しておき、表示切替は JS が行う
+    ブロック内のチップ（横スクロール）は複数選択の凡例で、選んだ系列
+    だけを濃くし、縦軸も選んだ系列に合わせて引き直す（JS の
+    layoutTrend）。既定はトータルのみ。実線が当期間、破線が前期間
+    （同じ日数だけ前）。指標ごとの SVG に全系列を重ねて描く
     （data-tsvg）。前期間に実測が無い系列は破線を描かない。
     bars は折れ線の下に続けて置く、期間合計のモデル別の横棒。
     """
@@ -681,14 +697,18 @@ def trend_chart(body: dict, window: dict, series: list[dict], bars: str = "") ->
     W, H, L, R, T, B = 620.0, 232.0, 52.0, 10.0, 8.0, 24.0
     iw, ih = W - L - R, H - T - B
 
-    def svg(sel: dict, vkey: str) -> str:
-        cur = _trend_values(per_day, cur_dates, sel["id"], vkey)
-        prev = _trend_values(per_day, prev_dates, sel["id"], vkey)
-        prev_has = any(v > 0 for v in prev)
-        vmax = _nice_max(max(cur + (prev if prev_has else [])) or 0)
+    def X(i: int) -> float:
+        return L + (iw / 2 if n == 1 else i * iw / (n - 1))
 
-        def X(i: int) -> float:
-            return L + (iw / 2 if n == 1 else i * iw / (n - 1))
+    def svg(vkey: str) -> str:
+        data = [(sel,
+                 _trend_values(per_day, cur_dates, sel["id"], vkey),
+                 _trend_values(per_day, prev_dates, sel["id"], vkey))
+                for sel in series]
+        _sel, total_cur, total_prev = data[0]
+        vmax = _nice_max(max(total_cur +
+                             (total_prev if any(v > 0 for v in total_prev)
+                              else [])) or 0)
 
         def Y(v: float) -> float:
             return T + ih - (v / vmax) * ih
@@ -698,13 +718,14 @@ def trend_chart(body: dict, window: dict, series: list[dict], bars: str = "") ->
                                      for i, v in enumerate(vals))
 
         parts = [f'<svg viewBox="0 0 {W:.0f} {H:.0f}" role="img" '
-                 f'aria-label="モデル別推移" style="width:100%;height:auto;display:block">']
+                 f'aria-label="モデル別推移" style="width:100%;height:auto;display:block" '
+                 f'data-tchart="{vkey}" data-tn="{n}">']
         for s in range(5):
             v = vmax * s / 4
             y = Y(v)
-            parts.append(f'<line x1="{L}" y1="{y:.1f}" x2="{W - R}" y2="{y:.1f}" '
+            parts.append(f'<line data-tgrid="{s}" x1="{L}" y1="{y:.1f}" x2="{W - R}" y2="{y:.1f}" '
                          f'stroke="currentColor" stroke-opacity="0.12"/>')
-            parts.append(f'<text x="{L - 6}" y="{y + 3:.1f}" font-size="10" '
+            parts.append(f'<text data-taxis="{s}" x="{L - 6}" y="{y + 3:.1f}" font-size="10" '
                          f'fill="currentColor" text-anchor="end">{_fmt_axis(v, vkey)}</text>')
         parts.append(f'<line x1="{L}" y1="{T + ih}" x2="{W - R}" y2="{T + ih}" '
                      f'stroke="currentColor" stroke-opacity="0.3"/>')
@@ -713,33 +734,46 @@ def trend_chart(body: dict, window: dict, series: list[dict], bars: str = "") ->
             if i % step == 0 or i == n - 1:
                 parts.append(f'<text x="{X(i):.1f}" y="{H - 8}" font-size="10" '
                              f'fill="currentColor" text-anchor="middle">{d[5:]}</text>')
-        if prev_has:
-            parts.append(f'<path d="{path(prev)}" fill="none" stroke="{sel["color"]}" '
-                         f'stroke-width="2" stroke-dasharray="5 4" opacity="0.55"/>')
-        parts.append(f'<path d="{path(cur)}" fill="none" stroke="{sel["color"]}" '
-                     f'stroke-width="2.5"/>')
-        parts.append(f'<circle cx="{X(n - 1):.1f}" cy="{Y(cur[-1]):.1f}" r="3.5" '
-                     f'fill="{sel["color"]}"/>')
+        for sel, cur, prev in data:
+            prev_has = any(v > 0 for v in prev)
+            on = ' class="legend-on"' if sel["id"] == "__all__" else ""
+            parts.append(
+                f'<g data-legend-series="{sel["id"]}"{on} '
+                f'data-cur="{','.join(str(v)[:-2] if str(v).endswith(".0") else str(v) for v in cur)}" '
+                f'data-prev="{','.join(str(v)[:-2] if str(v).endswith(".0") else str(v) for v in prev)}">'
+                + (f'<path data-tpath="prev" d="{path(prev)}" fill="none" '
+                   f'stroke="{sel["color"]}" stroke-width="2" '
+                   f'stroke-dasharray="5 4" opacity="0.55"/>' if prev_has else "")
+                + f'<path data-tpath="cur" d="{path(cur)}" fill="none" '
+                  f'stroke="{sel["color"]}" stroke-width="2.5"/>'
+                  f'<circle cx="{X(n - 1):.1f}" cy="{Y(cur[-1]):.1f}" r="3.5" '
+                  f'fill="{sel["color"]}"/></g>')
         parts.append("</svg>")
         return "".join(parts)
 
     chips = "".join(
-        f'<button type="button" data-tchip="{s["id"]}"'
-        f'{" class=\"active\"" if s["id"] == "__all__" else ""}>'
-        f'<span class="dot" style="background:{s["color"]}"></span>{s["name"]}</button>'
+        f'<button type="button" data-tchip="{s["id"]}" '
+        f'data-legend-item="{s["id"]}"'
+        + (' class="active sel" aria-pressed="true"' if s["id"] == "__all__"
+           else ' aria-pressed="false"')
+        + f'><span class="legend-check" aria-hidden="true">'
+          f'{"✓" if s["id"] == "__all__" else ""}</span>'
+          f'<span class="dot" style="background:{s["color"]}"></span>{s["name"]}</button>'
         for s in series)
-    variants = []
-    for s in series:
+    variants = [
+        f'<div data-tsvg="{key}"{"" if key == "tokens" else " hidden"}>'
+        f'{svg(vkey)}</div>'
         for key, vkey in (("tokens", "total_tokens"),
-                          ("cost", "api_equivalent_cost_usd")):
-            hidden = "" if (s["id"] == "__all__" and key == "tokens") else " hidden"
-            variants.append(f'<div data-tsvg="{s["id"]}:{key}"{hidden}>'
-                            f'{svg(s, vkey)}</div>')
-    return (f'<div class="chart seg" data-key="trend"><span class="drag-handle">⠿</span>'
+                          ("cost", "api_equivalent_cost_usd"))]
+    return (f'<div class="chart seg has-legend-selection" data-key="trend" '
+            f'data-legend-root="trend" data-legend-default="__all__">'
+            f'<span class="drag-handle">⠿</span>'
             f'<div class="pie-title">モデル別推移'
             f'（<span data-total="tokens">利用量</span>'
             f'<span data-total="cost" hidden>金額</span>）</div>'
-            f'<div class="model-scroll">{chips}</div>{"".join(variants)}'
+            f'<div class="trend-legend-row"><div class="model-scroll">{chips}</div>'
+            f'{_legend_clear("トータルに戻す")}</div>'
+            f'{"".join(variants)}'
             f'<div data-tdetail style="margin-top:10px">{bars}</div></div>')
 
 
@@ -769,15 +803,113 @@ function relayoutBars() {
   });
 }
 window.addEventListener('resize', relayoutBars);
-var trendSel = '__all__';
 var curMetric = 'tokens';
+// 凡例の複数選択（案B）。押すたびに選択へ加わり、選ばれていない系列は
+// 薄くなる。選択はグラフの範囲（data-legend-root）ごとに持ち、同じ範囲の
+// グラフ（利用量／金額、カスタムの複製、週次・月次の推移）で共有する。
+// 推移だけは既定がトータルのみで、解除も既定へ戻す。
+var legendSel = { trend: ['__all__'] };
+function legendDefault(root) {
+  var d = root.getAttribute('data-legend-default');
+  return d ? [d] : [];
+}
+function niceMaxJs(v) {
+  if (!(v > 0)) return 1;
+  var p = Math.pow(10, Math.floor(Math.log10(v)));
+  var n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+}
+function fmtAxisJs(v, vkey) {
+  if (vkey === 'api_equivalent_cost_usd') return '$' + Math.round(v).toLocaleString('en-US');
+  function trim(x) { return x.toFixed(1).replace(/0+$/, '').replace(/\\.$/, ''); }
+  if (v >= 1e9) return trim(v / 1e9) + 'B';
+  if (v >= 1e6) return Math.round(v / 1e6) + 'M';
+  if (v >= 1e3) return Math.round(v / 1e3) + 'K';
+  return String(Math.round(v));
+}
+// 推移の縦軸を選んだ系列に合わせ直す。系列の値は data-cur / data-prev に
+// 持たせてある。描画領域は TREND_BOX（620x232、余白 52/10/8/24）と同一
+function layoutTrend(root, sel) {
+  root.querySelectorAll('[data-tchart]').forEach(function (svg) {
+    var groups = Array.prototype.slice.call(svg.querySelectorAll('[data-cur]'));
+    var vals = groups.map(function (g) {
+      return {
+        g: g,
+        on: sel.indexOf(g.getAttribute('data-legend-series')) >= 0,
+        cur: g.getAttribute('data-cur').split(',').map(Number),
+        prev: g.getAttribute('data-prev').split(',').map(Number)
+      };
+    });
+    var max = 0;
+    vals.forEach(function (s) {
+      if (!s.on) return;
+      s.cur.forEach(function (v) { if (v > max) max = v; });
+      if (s.prev.some(function (v) { return v > 0; })) {
+        s.prev.forEach(function (v) { if (v > max) max = v; });
+      }
+    });
+    var vmax = niceMaxJs(max);
+    var n = Number(svg.getAttribute('data-tn'));
+    var iw = 620 - 52 - 10, ih = 232 - 8 - 24;
+    function X(i) { return 52 + (n === 1 ? iw / 2 : i * iw / (n - 1)); }
+    function Y(v) { return 8 + ih - v / vmax * ih; }
+    function path(list) {
+      return 'M ' + list.map(function (v, i) {
+        return X(i).toFixed(1) + ',' + Y(v).toFixed(1);
+      }).join(' L ');
+    }
+    vals.forEach(function (s) {
+      var cur = s.g.querySelector('[data-tpath="cur"]');
+      var prev = s.g.querySelector('[data-tpath="prev"]');
+      var dot = s.g.querySelector('circle');
+      if (cur) cur.setAttribute('d', path(s.cur));
+      if (prev) prev.setAttribute('d', path(s.prev));
+      if (dot) dot.setAttribute('cy', Y(s.cur[s.cur.length - 1]).toFixed(1));
+    });
+    svg.querySelectorAll('[data-taxis]').forEach(function (t) {
+      var s = Number(t.getAttribute('data-taxis'));
+      t.textContent = fmtAxisJs(vmax * s / 4, svg.getAttribute('data-tchart'));
+      t.setAttribute('y', (Y(vmax * s / 4) + 3).toFixed(1));
+    });
+    svg.querySelectorAll('[data-tgrid]').forEach(function (l) {
+      var s = Number(l.getAttribute('data-tgrid'));
+      l.setAttribute('y1', Y(vmax * s / 4).toFixed(1));
+      l.setAttribute('y2', Y(vmax * s / 4).toFixed(1));
+    });
+  });
+}
+function applyLegend() {
+  document.querySelectorAll('[data-legend-root]').forEach(function (root) {
+    var scope = root.getAttribute('data-legend-root');
+    var sel = legendSel[scope] || [];
+    root.classList.toggle('has-legend-selection', sel.length > 0);
+    root.querySelectorAll('[data-legend-item]').forEach(function (b) {
+      var on = sel.indexOf(b.getAttribute('data-legend-item')) >= 0;
+      b.classList.toggle('sel', on);
+      b.classList.toggle('active', on);
+      b.classList.toggle('dim', sel.length > 0 && !on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      var check = b.querySelector('.legend-check');
+      if (check) check.textContent = on ? '\u2713' : '';
+    });
+    root.querySelectorAll('[data-legend-series]').forEach(function (el) {
+      el.classList.toggle('legend-on',
+        sel.indexOf(el.getAttribute('data-legend-series')) >= 0);
+    });
+    var def = legendDefault(root);
+    var isDefault = sel.length === def.length &&
+      def.every(function (k) { return sel.indexOf(k) >= 0; });
+    root.querySelectorAll('[data-legend-clear]').forEach(function (b) {
+      b.hidden = isDefault;
+    });
+    if (scope === 'trend') layoutTrend(root, sel);
+  });
+}
 function showTrend() {
   document.querySelectorAll('[data-tsvg]').forEach(function (el) {
-    el.hidden = el.getAttribute('data-tsvg') !== trendSel + ':' + curMetric;
+    el.hidden = el.getAttribute('data-tsvg') !== curMetric;
   });
-  document.querySelectorAll('[data-tchip]').forEach(function (b) {
-    b.classList.toggle('active', b.getAttribute('data-tchip') === trendSel);
-  });
+  applyLegend();
 }
 function showMetric() {
   document.querySelectorAll('[data-metric]').forEach(function (b) {
@@ -796,10 +928,22 @@ document.addEventListener('change', function (e) {
   if (e.target.name === 'period') relayoutBars();
 });
 document.addEventListener('click', function (e) {
-  var chip = e.target.closest('[data-tchip]');
-  if (chip) {
-    trendSel = chip.getAttribute('data-tchip');
-    showTrend();
+  var clear = e.target.closest('[data-legend-clear]');
+  if (clear) {
+    var croot = clear.closest('[data-legend-root]');
+    legendSel[croot.getAttribute('data-legend-root')] = legendDefault(croot);
+    applyLegend();
+    return;
+  }
+  var item = e.target.closest('[data-legend-item]');
+  if (item) {
+    var root = item.closest('[data-legend-root]');
+    var scope = root.getAttribute('data-legend-root');
+    var key = item.getAttribute('data-legend-item');
+    var sel = legendSel[scope] || (legendSel[scope] = []);
+    var i = sel.indexOf(key);
+    if (i >= 0) sel.splice(i, 1); else sel.push(key);
+    applyLegend();
     return;
   }
   var btn = e.target.closest('[data-metric]');
@@ -846,10 +990,25 @@ document.addEventListener('click', function (e) {
     if (Array.isArray(saved)) {
       document.querySelectorAll('.panel').forEach(function (p) { applyOrderTo(p, saved); });
     }
-    // 選択中のモデルが新しいデータに無ければトータルへ戻す
-    var exists = Array.prototype.some.call(document.querySelectorAll('[data-tchip]'),
-      function (b) { return b.getAttribute('data-tchip') === trendSel; });
-    if (!exists) trendSel = '__all__';
+    // 新しいデータに無い系列の選択は外す。推移で何も残らなければ
+    // トータルへ戻す
+    Object.keys(legendSel).forEach(function (scope) {
+      var roots = document.querySelectorAll(
+        '[data-legend-root="' + scope + '"]');
+      if (!roots.length) return;
+      var keys = [];
+      roots.forEach(function (root) {
+        root.querySelectorAll('[data-legend-item]').forEach(function (b) {
+          keys.push(b.getAttribute('data-legend-item'));
+        });
+      });
+      legendSel[scope] = legendSel[scope].filter(function (k) {
+        return keys.indexOf(k) >= 0;
+      });
+      if (scope === 'trend' && !legendSel[scope].length) {
+        legendSel[scope] = ['__all__'];
+      }
+    });
     showMetric();
   };
   var drag = null;
@@ -905,7 +1064,8 @@ document.addEventListener('click', function (e) {
 </script>"""
 
 
-def pie_chart(window: dict, color_of: dict, value_key: str = "total_tokens") -> str:
+def pie_chart(window: dict, color_of: dict, value_key: str = "total_tokens",
+              scope: str = "share") -> str:
     """利用割合の円グラフ（モデル別スライス＋凡例）。
 
     スライスは量の多い順ではなく、Claude → Codex → Other のグループ順に
@@ -932,16 +1092,16 @@ def pie_chart(window: dict, color_of: dict, value_key: str = "total_tokens") -> 
         large = 1 if sweep > 180 else 0
         color = color_of.get(display_name(m["model"]), "#666")
         if frac >= 0.999:
-            paths.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{color}"/>')
+            paths.append(f'<circle data-legend-series="{m["model"]}" cx="{cx}" cy="{cy}" r="{r}" fill="{color}"/>')
         else:
-            paths.append(f'<path d="M {cx} {cy} L {x0:.1f} {y0:.1f} A {r} {r} 0 {large} 1 {x1:.1f} {y1:.1f} Z" '
+            paths.append(f'<path data-legend-series="{m["model"]}" d="M {cx} {cy} L {x0:.1f} {y0:.1f} A {r} {r} 0 {large} 1 {x1:.1f} {y1:.1f} Z" '
                          f'fill="{color}" stroke="#fff" stroke-width="1.5"/>')
         if frac >= 0.10:
             am = math.radians(angle + sweep / 2)
             lx, ly = cx + r * 0.62 * math.cos(am), cy + r * 0.62 * math.sin(am)
             val = (fmt_m(m[value_key]) if value_key == "total_tokens"
                    else f"${m[value_key]:,.2f}")
-            labels.append(f'<text x="{lx:.1f}" y="{ly:.1f}" font-size="12" font-weight="bold" '
+            labels.append(f'<text data-legend-series="{m["model"]}" x="{lx:.1f}" y="{ly:.1f}" font-size="12" font-weight="bold" '
                           f'fill="#fff" text-anchor="middle" dominant-baseline="central">'
                           f'{val}</text>')
         angle += sweep
@@ -956,12 +1116,11 @@ def pie_chart(window: dict, color_of: dict, value_key: str = "total_tokens") -> 
         legend.append(f'<div style="font-weight:bold;margin-top:4px">{group}</div>')
         for m in gms:
             name = display_name(m["model"])
-            legend.append(
-                f'<div><span style="display:inline-block;width:10px;height:10px;'
-                f'background:{color_of.get(name, "#666")};margin-right:6px"></span>{name}'
-                f'<span class="pie-pct">{m[value_key] / total * 100:.1f}%</span></div>')
-    return (f'<div style="display:flex;gap:16px;align-items:flex-start;justify-content:center">{svg}'
-            f'<div style="font-size:12px;line-height:1.35;min-width:0">{"".join(legend)}</div></div>')
+            legend.append(_legend_item(
+                m["model"], color_of.get(name, "#666"), name,
+                f'<span class="pie-pct">{m[value_key] / total * 100:.1f}%</span>'))
+    return (f'<div data-legend-root="{scope}" style="display:flex;gap:16px;align-items:flex-start;justify-content:center">{svg}'
+            f'<div class="pie-legend" style="font-size:12px;line-height:1.35;min-width:0">{"".join(legend)}{_legend_clear()}</div></div>')
 
 
 def fetch_collected_at() -> str | None:
@@ -1002,7 +1161,7 @@ def build_html(body: dict, today: datetime, collected_at: str | None = None) -> 
             # 日別の実測が無く折れ線を描けないときは、横棒だけを単独で置く
             parts.append(f'<div class="chart seg" data-key="models">'
                          f'<span class="drag-handle">⠿</span>{bars}</div>')
-        up = unit_price_chart(w, color_of)
+        up = unit_price_chart(w, color_of, f"unitprice-{key}")
         if up:
             parts.append(up)
         lc = line_chart(w)
@@ -1010,9 +1169,9 @@ def build_html(body: dict, today: datetime, collected_at: str | None = None) -> 
             parts.append(lc)
         parts.append(f'<div data-key="share" class="pie-group"><span class="drag-handle">⠿</span>'
                      f'<div class="chart seg" data-pie="tokens"><div class="pie-title">利用割合（利用量）</div>'
-                     f'{pie_chart(w, color_of, "total_tokens")}</div>'
+                     f'{pie_chart(w, color_of, "total_tokens", f"share-{key}")}</div>'
                      f'<div class="chart seg" data-pie="cost" hidden><div class="pie-title">利用割合（金額）</div>'
-                     f'{pie_chart(w, color_of, "api_equivalent_cost_usd")}</div></div>')
+                     f'{pie_chart(w, color_of, "api_equivalent_cost_usd", f"share-{key}")}</div></div>')
         panels.append(f'<div class="panel panel-{tab_id}">{"".join(parts)}</div>')
 
     return f"""<!DOCTYPE html>
@@ -1042,6 +1201,9 @@ p{{margin:4px 0 8px}}
 .drag-handle{{position:absolute;top:2px;right:4px;color:#aaa;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;font-size:16px;line-height:1;padding:10px;z-index:2}}
 .drag-slot{{border:1px dashed #bbb;border-radius:8px}}
 .drag-float{{position:fixed;z-index:50;margin:0;opacity:.92;box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none}}
+.trend-legend-row{{display:flex;align-items:flex-start;gap:6px}}
+.trend-legend-row .model-scroll{{flex:1;min-width:0}}
+.trend-legend-row .legend-clear{{flex:none;margin:2px 0 0}}
 .model-scroll{{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none}}
 .model-scroll::-webkit-scrollbar{{display:none}}
 .model-scroll button{{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;padding:5px 12px;border:1px solid #ccc;border-radius:999px;background:#fff;cursor:pointer;font-size:12px;color:#1a1a1a}}
@@ -1049,8 +1211,25 @@ p{{margin:4px 0 8px}}
 .model-scroll button.active{{background:#1a1a1a;color:#fff;border-color:#1a1a1a}}
 .seg{{margin:8px 0}}
 .pie-title{{font-weight:bold;font-size:13px;margin-bottom:6px;padding-right:24px}}
-.cat-legend{{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#444;margin:0 0 6px;padding-right:24px}}
-.cat-legend i{{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}}
+.cat-legend{{display:flex;gap:4px 8px;flex-wrap:wrap;align-items:center;font-size:12px;color:#444;margin:0 0 6px;padding-right:24px}}
+.cat-legend i{{display:inline-block;width:10px;height:10px;border-radius:2px}}
+.legend-item{{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:12px;cursor:pointer;border:1px solid transparent;background:transparent;color:inherit;border-radius:999px;padding:5px 9px;min-height:32px;-webkit-tap-highlight-color:transparent;touch-action:manipulation;text-align:left}}
+.legend-item i{{width:10px;height:10px;border-radius:2px;flex:none}}
+.legend-check{{width:12px;text-align:center;font-weight:700;flex:none}}
+.legend-item.sel{{border-color:currentColor;font-weight:700}}
+.legend-item.dim{{opacity:.38}}
+.legend-clear{{font:inherit;font-size:12px;cursor:pointer;border:1px solid #ccc;background:transparent;color:inherit;border-radius:999px;padding:5px 12px;min-height:32px;margin-left:auto}}
+.legend-clear[hidden]{{display:none}}
+.pie-legend .legend-item{{display:flex;width:100%;white-space:nowrap}}
+.pie-legend .legend-item>span:nth-child(3){{overflow:hidden;text-overflow:ellipsis}}
+.pie-legend .legend-clear{{margin:6px 0 0}}
+.model-scroll button .legend-check{{width:12px}}
+.model-scroll button.dim{{opacity:.55}}
+[data-legend-series]{{transition:opacity .25s ease}}
+.has-legend-selection [data-legend-series]:not(.legend-on){{opacity:.12!important}}
+.legend-item:focus-visible,.legend-clear:focus-visible,.model-scroll button:focus-visible{{outline:2px solid #b45309;outline-offset:2px}}
+@media (hover:hover){{.legend-item:hover{{border-color:#c9c2ba}}.legend-item.sel:hover{{border-color:currentColor}}}}
+@media (prefers-reduced-motion:reduce){{[data-legend-series]{{transition:none}}}}
 .up-head{{cursor:pointer}}
 [data-uprice] .rtrack{{right:84px}}
 .up-chev{{position:absolute;top:0;right:2px;height:16px;display:flex;align-items:center;color:#999;font-size:14px;transition:transform .15s}}
@@ -1102,6 +1281,8 @@ body{{background:#121212;color:#e8e8e8}}
 .model-scroll button.active{{background:#fff;color:#000;border-color:#fff}}
 .drag-slot{{border-color:#444}}
 .cat-legend{{color:#bbb}}
+.legend-clear{{border-color:#555}}
+.legend-item:focus-visible,.legend-clear:focus-visible,.model-scroll button:focus-visible{{outline-color:#f59e0b}}
 .up-track{{background:#333}}
 .up-dval.out{{color:#e8e8e8}}
 .rname.out{{color:#e8e8e8}}

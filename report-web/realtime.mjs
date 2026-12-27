@@ -3,8 +3,10 @@
 // もう一度押すか、グラフと内訳の枠の外を押すと選択を解除する。
 // 描く先は .rt-view で、日次タブのほかカスタムにも置ける。期間と選択は共有する。
 // 利用量／金額の切替は、ページ共通の操作スクリプト（data-line / data-bars /
-// data-total の表示切替）に任せる。
-import { GROUPS, assignColors, barRows, displayName, groupOf } from "./render.mjs";
+// data-total の表示切替）に任せる。凡例は複数選択で、選んだモデル以外を
+// 薄くする（共通の凡例選択、data-legend-root="realtime"）。内訳の行も
+// 同じ選択で薄くなる。
+import { GROUPS, assignColors, barRows, displayName, groupOf, legendClear, legendItem } from "./render.mjs";
 import { holdHeight, mountScrub, onTap, releaseHeight, setDetail } from "./scrub.mjs";
 
 const TODAY = "today";
@@ -135,8 +137,8 @@ function barsSvg(buckets, models, colorOf, vkey, width, { minutes, hours, select
       y -= h;
       const gap = k > 0 && h > 2 ? 1 : 0; // 色の境目に隙間を置く
       out.push(
-        `<rect x="${(x + gapX / 2).toFixed(2)}" y="${y.toFixed(2)}" width="${(slot - gapX).toFixed(2)}" height="${Math.max(h - gap, 0.8).toFixed(2)}"` +
-          ` fill="${colorOf[displayName(m)] ?? "#666"}"${i === buckets.length - 1 ? ' opacity=".5"' : ""}/>`,
+        `<rect data-legend-series="${esc(m)}" x="${(x + gapX / 2).toFixed(2)}" y="${y.toFixed(2)}" width="${(slot - gapX).toFixed(2)}" height="${Math.max(h - gap, 0.8).toFixed(2)}"` +
+          ` fill="${colorOf[displayName(m)] ?? "#666"}"${i === buckets.length - 1 ? ' style="opacity:.5"' : ""}/>`,
       );
     });
     // 細い棒でも押しやすいよう、高さいっぱいを当たり判定にする
@@ -201,13 +203,13 @@ export function buildRealtime(report, { hours, selected, width, parts = "" }) {
   if (parts === "kpis") return kpisHtml;
   return (
     (parts === "bars" ? "" : kpisHtml) +
-    `<div class="chart seg"><div class="pie-title">${minutes}分ごとの` +
+    `<div data-legend-root="realtime"><div class="chart seg"><div class="pie-title">${minutes}分ごとの` +
     `<span data-total="tokens">利用量</span><span data-total="cost" hidden>金額</span></div>` +
     (used.size
-      ? `<div class="rt-legend">${models.map((m) => `<span><i style="background:${colorOf[displayName(m)]}"></i>${esc(displayName(m))}</span>`).join("")}</div>` +
+      ? `<div class="rt-legend">${models.map((m) => legendItem(esc(m), colorOf[displayName(m)], esc(displayName(m)))).join("")}${legendClear()}</div>` +
         METRICS.map(([key, vkey]) => `<div data-line="${key}"${key === "tokens" ? "" : " hidden"}>${barsSvg(buckets, models, colorOf, vkey, width, { minutes, hours, selected, now: timeline.now })}</div>`).join("")
       : `<p class="rt-note">この期間の利用はありません。</p>`) +
-    `</div>${used.size ? `<div class="chart seg rt-detail" aria-live="polite">${detail(buckets, selected, colorOf, minutes)}</div>` : ""}`
+    `</div>${used.size ? `<div class="chart seg rt-detail" aria-live="polite">${detail(buckets, selected, colorOf, minutes)}</div>` : ""}</div>`
   );
 }
 
@@ -287,6 +289,7 @@ function selectAt(svg, clientX) {
     holdHeight(box);
     setDetail(box, detail(buckets, selected, colorOf, minutes));
   });
+  window.applyLegend?.();
 }
 
 const parseRange = (value) => RANGES.find(([h]) => String(h) === value)?.[0];
@@ -403,5 +406,6 @@ function slide(focused) {
     const charts = next.querySelectorAll(".rt-svg");
     view.querySelectorAll(".rt-svg").forEach((svg, i) => svg.replaceWith(charts[i]));
   }
+  window.applyLegend?.();
   focusChart(focused);
 }

@@ -63,7 +63,7 @@ function show(report) {
   showRealtime(report);
 }
 
-// 前回見ていた表示に戻す。curMetric / trendSel は render.mjs の
+// 前回見ていた表示に戻す。curMetric / legendSel は render.mjs の
 // 操作スクリプトが持つ選択状態
 function restoreView() {
   let saved = null;
@@ -75,7 +75,10 @@ function restoreView() {
   const tab = ["tab-custom", "tab-realtime", "tab-weekly", "tab-monthly"].find((id) => id === saved?.tab);
   if (tab) document.getElementById(tab).checked = true;
   if (["tokens", "cost"].includes(saved?.metric)) window.curMetric = saved.metric;
-  if (typeof saved?.trend === "string") window.trendSel = saved.trend;
+  // 推移の選択は複数選択（配列）。単一選択だった頃の保存値も受ける
+  if (Array.isArray(saved?.trend)) window.legendSel.trend = saved.trend.filter((k) => typeof k === "string");
+  else if (typeof saved?.trend === "string") window.legendSel.trend = [saved.trend];
+  if (!window.legendSel.trend.length) window.legendSel.trend = ["__all__"];
   window.showMetric();
 }
 
@@ -84,7 +87,7 @@ function saveView() {
   try {
     localStorage.setItem(
       VIEW_KEY,
-      JSON.stringify({ tab, metric: window.curMetric, trend: window.trendSel }),
+      JSON.stringify({ tab, metric: window.curMetric, trend: window.legendSel.trend }),
     );
   } catch {
     // 保存できなくても表示は切り替わる
@@ -219,7 +222,7 @@ document.addEventListener("change", (e) => {
 });
 // 選択状態を変える操作スクリプトの方が先に登録されているため、変更後の値が入る
 document.addEventListener("click", (e) => {
-  if (e.target.closest("[data-metric],[data-tchip]")) saveView();
+  if (e.target.closest("[data-metric],[data-tchip],[data-legend-clear]")) saveView();
 });
 
 button.addEventListener("click", () => {

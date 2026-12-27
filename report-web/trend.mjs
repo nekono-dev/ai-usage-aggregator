@@ -54,6 +54,7 @@ function select(key, date) {
     mark.setAttribute("visibility", date ? "visible" : "hidden");
   });
   for (const box of findAll(key, "[data-tdetail]")) setDetail(box, detailHtml(key));
+  window.applyLegend?.(); // 内訳の行にも凡例の選択を反映する
 }
 
 // 週次・月次・カスタムのグラフを描いた直後に呼ぶ。選択中の日付を反映する
