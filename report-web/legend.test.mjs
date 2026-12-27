@@ -3,7 +3,7 @@
 // 強調の対象にしない。操作そのものは SORT_SCRIPT の applyLegend が担う。
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildHtml } from "./render.mjs";
+import { buildHtml, buildShell } from "./render.mjs";
 import { buildRealtime } from "./realtime.mjs";
 
 const models = [
@@ -79,6 +79,9 @@ test("日次は凡例ボタンと棒・内訳の系列キーを持つ", () => {
   assert.ok(rt.includes('<rect data-legend-series="claude-opus-5-6"'));
   assert.ok(rt.includes('<div class="row" data-legend-series="claude-opus-5-6">'));
   assert.ok(rt.includes("すべて表示"));
+  // モデル一覧はモデル別推移のチップと同じく1行に収め、横スクロールで出す
+  assert.ok(buildShell().includes(".rt-legend{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;"));
+  assert.ok(buildShell().includes(".rt-legend .legend-item,.rt-legend .legend-clear{flex:0 0 auto;white-space:nowrap}"));
   // 選択の反映と複数選択のトグルが操作スクリプトにある
   assert.ok(html.includes("function applyLegend()"));
   assert.ok(html.includes("sel.splice(i, 1)"));

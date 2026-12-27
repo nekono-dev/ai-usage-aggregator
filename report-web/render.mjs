@@ -1326,7 +1326,10 @@ const REALTIME_CSS = `#tab-realtime:checked ~ .panel-realtime{display:block}
 .rt-kpis > div{flex:1;border:1px solid #ddd;border-radius:8px;padding:7px 10px;min-width:0}
 .rt-kpis small{display:block;font-size:11px;color:#666}
 .rt-kpis strong{font-size:20px;white-space:nowrap}
-.rt-legend{display:flex;gap:4px 8px;flex-wrap:wrap;align-items:center;font-size:12px;margin:0 0 6px}
+.rt-legend{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;align-items:center;font-size:12px;margin:0 0 6px;padding:2px 0 8px;scrollbar-width:none}
+.rt-legend::-webkit-scrollbar{display:none}
+.rt-legend .legend-item,.rt-legend .legend-clear{flex:0 0 auto;white-space:nowrap}
+.rt-legend .legend-clear{margin-left:0}
 .rt-svg{display:block;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 [data-tsvg] svg{cursor:pointer;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .rt-svg text{font-size:10px;fill:#666}
