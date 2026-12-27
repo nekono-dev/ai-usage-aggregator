@@ -32,7 +32,7 @@ const JS = "text/javascript; charset=utf-8";
 const read = (path) => readFileSync(new URL(path, import.meta.url));
 
 // 配ってよいファイルだけを起動時に読み込む（パス指定で他のファイルは読めない）
-const shell = Buffer.from(buildShell());
+const shell = Buffer.from(buildShell(process.env.APP_RELEASE));
 const STATIC = new Map([
   ["/", [HTML, shell]],
   ["/index.html", [HTML, shell]],

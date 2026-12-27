@@ -5,6 +5,6 @@ FROM docker:27-cli
 
 RUN apk add --no-cache git python3
 
-COPY updater.py /updater.py
+COPY updater.py version.py /
 
 ENTRYPOINT ["python3", "/updater.py"]

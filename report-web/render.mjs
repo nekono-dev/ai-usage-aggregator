@@ -1178,7 +1178,7 @@ export function buildPanels(body) {
 }
 
 // ページ全体の枠。head / tail は Web アプリ版だけが使う追加分
-function page({ title, asOf, panels, head = "", tail = "", webApp = false }) {
+function page({ title, asOf, panels, head = "", tail = "", webApp = false, release = "" }) {
   return `<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <title>${title}</title>
@@ -1287,7 +1287,7 @@ body{background:#121212;color:#e8e8e8}
 }
 </style>
 </head><body>
-<h1>AI利用量</h1>
+<h1>AI利用量${release ? ` <small class="app-release">${release}</small>` : ""}</h1>
 <p>金額は API 換算の参考値。</p>
 ${asOf}
 <div class="tabs">
@@ -1394,10 +1394,11 @@ const CUSTOM_CSS = `#tab-custom:checked ~ .panel-custom{display:block}
 `;
 
 // Web アプリ版の枠。データは public/app.mjs が /api/report から取って描く
-export function buildShell() {
+export function buildShell(release = "") {
   return page({
     title: "AI利用量",
     webApp: true,
+    release: /^\d{4}\.\d{2}\.\d{2}_r\d{2,}$/.test(release) ? release : "",
     // Cloudflare Access の内側でも読めるよう、manifest は Cookie 付きで取得させる
     head: `<meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
@@ -1406,6 +1407,7 @@ export function buildShell() {
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <style>
+.app-release{display:inline-block;font-size:.55em;font-weight:400}
 #as-of{font-size:13px}
 #status{display:flex;align-items:center;gap:10px;min-height:32px;font-size:13px}
 #status button{padding:4px 14px;border:1px solid #999;border-radius:999px;background:transparent;color:inherit;font-size:13px;cursor:pointer}

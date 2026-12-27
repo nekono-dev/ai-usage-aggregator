@@ -45,6 +45,7 @@ services:
       context: ./report-web
       args:
         GIT_COMMIT: ${GIT_COMMIT:-unknown}
+        GIT_RELEASE: ${GIT_RELEASE:-}
     read_only: true
     cap_drop:
       - ALL
