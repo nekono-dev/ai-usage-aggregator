@@ -297,6 +297,16 @@ Admin キーについて:
 - 動作確認だけしたい場合は `.env` に `UPDATER_DRY_RUN=1` を設定すると、
   updater が git / docker を実行せず成功扱いで状態だけ進めます
 
+レポート画面ではタイトルの横に稼働版を `YYYY.MM.DD_rZZ` で表示します。
+日付はコミットの作成を確定した時刻（コミッター日時）の日本時間で、
+番号はデプロイ対象の first-parent 履歴で同日の何番目かを表します。
+手動ビルドでも表示するには、ビルド対象のチェックアウトで以下を実行します。
+
+```sh
+GIT_COMMIT="$(git rev-parse --short=12 HEAD)" \
+GIT_RELEASE="$(python3 updater/version.py)" docker compose up -d --build
+```
+
 ### main の自動反映（任意）
 
 `.env` に `AUTO_UPDATE=1` を設定し、ホストのチェックアウトで

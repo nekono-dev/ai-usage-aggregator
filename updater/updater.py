@@ -46,6 +46,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from version import git_release
+
 CONTROL_DIR = Path(os.environ.get("CONTROL_DIR", "/control"))
 PROJECT_DIR = Path(os.environ.get("PROJECT_DIR", "/src/repo"))
 REPO_URL = os.environ.get("GIT_REPO_URL") or \
@@ -369,8 +371,12 @@ def start_and_check(project: str, names: list[str]) -> tuple[bool, str]:
 
 def build_and_restart(project: str, commit: str,
                       names: list[str]) -> tuple[bool, str]:
+    try:
+        release = git_release(PROJECT_DIR, commit)
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        return False, f"could not determine git release: {e}"
     code, out = compose(project, "build", *names,
-                        env_extra={"GIT_COMMIT": commit})
+                        env_extra={"GIT_COMMIT": commit[:12], "GIT_RELEASE": release})
     if code != 0:
         return False, f"build failed: {out}"
     return start_and_check(project, names)
@@ -488,7 +494,7 @@ def process_request(req: dict, auto: bool = False) -> None:
                        detail="; ".join(problems),
                        from_version=prev, to_version=prev)
             return
-    ok, detail = build_and_restart(project, new[:12], list(services))
+    ok, detail = build_and_restart(project, new, list(services))
     if ok:
         extra = {"detail": note} if note else {}
         set_status(request_id, "done", ref=ref,
