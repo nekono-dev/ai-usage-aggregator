@@ -6,6 +6,7 @@ source_id の UNIQUE 制約 + INSERT OR IGNORE で、同じログ行を何度走
 """
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -43,6 +44,14 @@ CREATE TABLE IF NOT EXISTS api_usage_daily (
     requests INTEGER NOT NULL DEFAULT 0,
     synced_at TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (provider, date, model)
+);
+-- レポート画面のレイアウト情報（カスタム配置、グラフの並び、表示設定）。
+-- 単一利用者の画面設定なので1行だけ持ち、端末をまたいで共有する。
+CREATE TABLE IF NOT EXISTS report_layout (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    revision INTEGER NOT NULL DEFAULT 0,
+    layout_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS api_cost_daily (
     provider TEXT NOT NULL,
@@ -299,3 +308,57 @@ def api_cost_by_day(date_from: str, date_to: str) -> list[dict]:
             (date_from, date_to),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+# ------------------------------------------------------- レポートのレイアウト
+
+def get_report_layout() -> dict:
+    """保存済みレイアウトを返す。未保存なら layout は None。"""
+    init_db()
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT revision, layout_json, updated_at FROM report_layout WHERE id = 1"
+        ).fetchone()
+    if row is None:
+        return {"revision": 0, "layout": None, "updated_at": None}
+    return {
+        "revision": row["revision"],
+        "layout": json.loads(row["layout_json"]),
+        "updated_at": row["updated_at"] or None,
+    }
+
+
+def patch_report_layout(patch: dict, create_only: bool = False) -> dict:
+    """項目単位でレイアウトを更新する。
+
+    別端末で別の項目を変えても上書きし合わないよう、渡された項目だけを
+    置き換える。同じ項目は後から届いた値が残る。create_only は旧
+    localStorage 値の移行用で、既に保存済みなら何も変えず現行値を返す。
+    """
+    init_db()
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT revision, layout_json FROM report_layout WHERE id = 1"
+        ).fetchone()
+        if row is not None and create_only:
+            return {
+                "revision": row["revision"],
+                "layout": json.loads(row["layout_json"]),
+                "created": False,
+            }
+        layout = json.loads(row["layout_json"]) if row is not None else {}
+        layout.update(patch)
+        revision = (row["revision"] if row is not None else 0) + 1
+        conn.execute(
+            """INSERT INTO report_layout (id, revision, layout_json, updated_at)
+               VALUES (1, ?, ?, ?)
+               ON CONFLICT (id) DO UPDATE SET
+                   revision = excluded.revision,
+                   layout_json = excluded.layout_json,
+                   updated_at = excluded.updated_at""",
+            (revision, json.dumps(layout, ensure_ascii=False), now),
+        )
+    return {"revision": revision, "layout": layout, "created": row is None,
+            "updated_at": now}

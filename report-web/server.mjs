@@ -14,7 +14,7 @@
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { buildShell, buildTables } from "./render.mjs";
-import { fetchLive, fetchRecent, fetchTimeline } from "./fetch.mjs";
+import { fetchLayout, fetchLive, fetchRecent, fetchTimeline, saveLayout } from "./fetch.mjs";
 
 const baseUrl = process.env.AGGREGATOR_BASE_URL;
 const apiKey = process.env.AGGREGATOR_API_KEY;
@@ -40,6 +40,7 @@ const STATIC = new Map([
   ["/render.mjs", [JS, read("./render.mjs")]],
   ["/realtime.mjs", [JS, read("./realtime.mjs")]],
   ["/custom.mjs", [JS, read("./custom.mjs")]],
+  ["/layout.mjs", [JS, read("./layout.mjs")]],
   ["/scrub.mjs", [JS, read("./scrub.mjs")]],
   ["/trend.mjs", [JS, read("./trend.mjs")]],
   ["/app.mjs", [JS, read("./public/app.mjs")]],
@@ -68,6 +69,52 @@ const server = http.createServer(async (req, res) => {
   if (file) {
     // 更新がすぐ届くよう、毎回サーバへ確認させる
     send(200, file[0], file[1], "no-cache");
+    return;
+  }
+  if (path === "/api/layout") {
+    // 画面のレイアウト情報。書き込みは同一オリジンからの JSON だけ受ける
+    // （API キーはブラウザへ渡さず、ここで付けて aggregator へ中継する）
+    try {
+      if (req.method === "GET") {
+        send(200, "application/json", JSON.stringify(await fetchLayout(baseUrl, apiKey)), "no-store");
+        return;
+      }
+      if (req.method !== "PUT") {
+        send(405, "text/plain; charset=utf-8", "method not allowed\n", "no-store");
+        return;
+      }
+      const origin = req.headers.origin;
+      if (origin && new URL(origin).host !== req.headers.host) {
+        send(403, "text/plain; charset=utf-8", "forbidden\n", "no-store");
+        return;
+      }
+      if (!(req.headers["content-type"] || "").startsWith("application/json")) {
+        send(415, "text/plain; charset=utf-8", "unsupported media type\n", "no-store");
+        return;
+      }
+      let size = 0;
+      const chunks = [];
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 65536) {
+          send(413, "text/plain; charset=utf-8", "too large\n", "no-store");
+          return;
+        }
+        chunks.push(chunk);
+      }
+      let body;
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        send(400, "text/plain; charset=utf-8", "invalid json\n", "no-store");
+        return;
+      }
+      const { status, data } = await saveLayout(baseUrl, apiKey, body);
+      send(status, "application/json", JSON.stringify(data ?? { detail: "upstream error" }), "no-store");
+    } catch (err) {
+      console.error("レイアウト情報の中継に失敗:", err.message);
+      send(502, "text/plain; charset=utf-8", "upstream fetch failed\n", "no-store");
+    }
     return;
   }
   if (path !== "/api/report" && path !== "/api/realtime" && path !== "/usage_tables.md") {

@@ -40,7 +40,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import collector, prices, provider_sync, store
 
@@ -297,6 +297,78 @@ def timeline(hours: int = Query(default=24, ge=1, le=48),
             "start", "model", "total_tokens", "api_equivalent_cost_usd")})
     return {"now": now, "from": since, "bucket_sec": step,
             "note": COST_NOTE, "rows": rows}
+
+
+class DashboardTileIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^(today|weekly|monthly):[a-z]+$", max_length=64)
+    wide: bool = False
+
+
+class LayoutViewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tab: str | None = Field(default=None, pattern=r"^tab-(custom|realtime|weekly|monthly)$")
+    metric: str | None = Field(default=None, pattern=r"^(tokens|cost)$")
+    trend: list[str] | None = Field(default=None, max_length=100)
+    legend: dict[str, list[str]] | None = None
+
+    @model_validator(mode="after")
+    def _check_strings(self):
+        values = list(self.trend or [])
+        if self.legend is not None:
+            if len(self.legend) > 20:
+                raise ValueError("legend の範囲が多すぎます")
+            for scope, keys in self.legend.items():
+                if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", scope) or len(keys) > 100:
+                    raise ValueError("legend の形式が不正です")
+                values.extend(keys)
+        if any(len(v) > 128 for v in values):
+            raise ValueError("選択キーが長すぎます")
+        return self
+
+
+class ReportLayoutPatchIn(BaseModel):
+    """レポート画面のレイアウト情報。渡した項目だけを置き換える。"""
+
+    model_config = ConfigDict(extra="forbid")
+    patch: "ReportLayoutIn"
+    create_only: bool = False
+
+
+class ReportLayoutIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dashboard: list[DashboardTileIn] | None = Field(default=None, max_length=20)
+    chartOrder: list[str] | None = Field(default=None, max_length=20)
+    view: LayoutViewIn | None = None
+    refreshSec: int | None = Field(default=None, ge=1, le=3600)
+    realtimeHours: str | int | None = None
+
+    @model_validator(mode="after")
+    def _check(self):
+        if all(v is None for v in self.model_dump().values()):
+            raise ValueError("patch が空です")
+        if self.chartOrder is not None and any(
+                not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", k) for k in self.chartOrder):
+            raise ValueError("chartOrder の形式が不正です")
+        if self.dashboard is not None:
+            ids = [t.id for t in self.dashboard]
+            if len(ids) != len(set(ids)):
+                raise ValueError("dashboard に重複があります")
+        if self.realtimeHours is not None and self.realtimeHours not in (
+                "today", 1, 3, 6, 12, 24):
+            raise ValueError("realtimeHours は today / 1 / 3 / 6 / 12 / 24 のみです")
+        return self
+
+
+@app.get("/v1/report-layout", dependencies=[Depends(require_api_key)])
+def get_report_layout() -> dict:
+    return store.get_report_layout()
+
+
+@app.put("/v1/report-layout", dependencies=[Depends(require_api_key)])
+def put_report_layout(body: ReportLayoutPatchIn) -> dict:
+    patch = body.patch.model_dump(exclude_none=True)
+    return store.patch_report_layout(patch, create_only=body.create_only)
 
 
 @app.get("/v1/summary", dependencies=[Depends(require_api_key)])

@@ -204,3 +204,30 @@ export async function fetchLive(baseUrl, apiKey, now = new Date()) {
 
   return { body, daily, dailyDate, titleDate, collectedAt };
 }
+
+// レポート画面のレイアウト情報。aggregator の SQLite に保存し、
+// 端末をまたいで共有する。API キーはここ（サーバ側）だけが持つ。
+export async function fetchLayout(baseUrl, apiKey) {
+  const base = baseUrl.replace(/\/+$/, "");
+  const res = await fetch(`${base}/v1/report-layout`, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  requestCount += 1;
+  if (!res.ok) throw new Error(`aggregator API ${res.status}`);
+  return res.json();
+}
+
+export async function saveLayout(baseUrl, apiKey, body) {
+  const base = baseUrl.replace(/\/+$/, "");
+  const res = await fetch(`${base}/v1/report-layout`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  requestCount += 1;
+  const data = await res.json().catch(() => null);
+  return { status: res.status, data };
+}

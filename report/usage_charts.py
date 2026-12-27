@@ -7,7 +7,8 @@
 - usage.html: 週次・月次のモデル別推移の折れ線グラフ（モデル切替、
   前週／前月との比較）とモデル別棒グラフ（同じ枠の中）、日次推移の積み上げ面グラフ
   （範囲内の累積、Claude / Codex / トータル）と利用割合の円グラフ。
-  ブロックはドラッグで並び替えでき、順序は localStorage に保存される
+  ブロックはドラッグで並び替えでき、順序はサーバ側のレイアウト情報に
+  保存される（単体HTMLでは localStorage）
 
 対象日（JST）:
 - 日次: 12:00 前は前日、12:00 以降は当日
@@ -985,8 +986,10 @@ document.addEventListener('click', function (e) {
   }
   // グラフ部分を描いた直後に呼ぶ。並び順と選択中の表示を反映する
   window.applyReportState = function () {
-    var saved = null;
-    try { saved = JSON.parse(localStorage.getItem(ORDER_KEY)); } catch (e) {}
+    var saved = window.reportLayout ? window.reportLayout.chartOrder : null;
+    if (!Array.isArray(saved) && !window.reportLayout) {
+      try { saved = JSON.parse(localStorage.getItem(ORDER_KEY)); } catch (e) {}
+    }
     if (Array.isArray(saved)) {
       document.querySelectorAll('.panel').forEach(function (p) { applyOrderTo(p, saved); });
     }
@@ -1052,7 +1055,13 @@ document.addEventListener('click', function (e) {
     d.item.classList.remove('drag-float');
     d.item.style.width = d.item.style.left = d.item.style.top = '';
     var order = items(d.panel).map(function (el) { return el.getAttribute('data-key'); });
-    try { localStorage.setItem(ORDER_KEY, JSON.stringify(order)); } catch (e) {}
+    if (window.saveReportLayout) {
+      window.reportLayout = window.reportLayout || {};
+      window.reportLayout.chartOrder = order;
+      window.saveReportLayout({ chartOrder: order });
+    } else {
+      try { localStorage.setItem(ORDER_KEY, JSON.stringify(order)); } catch (e) {}
+    }
     document.querySelectorAll('.panel').forEach(function (p) {
       if (p !== d.panel) applyOrderTo(p, order);
     });
