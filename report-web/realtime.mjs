@@ -166,7 +166,7 @@ function detail(buckets, selected, colorOf, minutes) {
       const sorted = GROUPS.flatMap((g) =>
         ms.filter((m) => groupOf(m.model) === g).sort((x, y) => y[vkey] - x[vkey]),
       );
-      return `<div data-bars="${key}"${key === "tokens" ? "" : " hidden"}>${barRows(sorted, vkey, colorOf)}</div>`;
+      return `<div data-bars="${key}"${key === "tokens" ? "" : " hidden"}>${barRows(sorted, vkey, colorOf, true)}</div>`;
     }).join("")
   );
 }

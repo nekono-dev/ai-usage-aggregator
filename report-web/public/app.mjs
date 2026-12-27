@@ -68,35 +68,28 @@ function show(report) {
   showRealtime(report);
 }
 
-// 前回見ていた表示に戻す。curMetric / legendSel は render.mjs の
+// 前回見ていた表示に戻す。curMetric / trendSel / legendSel は render.mjs の
 // 操作スクリプトが持つ選択状態
 function restoreView() {
   const saved = getLayout().view;
   const tab = ["tab-custom", "tab-realtime", "tab-weekly", "tab-monthly"].find((id) => id === saved?.tab);
   if (tab) document.getElementById(tab).checked = true;
   if (["tokens", "cost"].includes(saved?.metric)) window.curMetric = saved.metric;
-  // 推移の選択は複数選択（配列）。単一選択だった頃の保存値も受ける
-  if (Array.isArray(saved?.trend)) window.legendSel.trend = saved.trend.filter((k) => typeof k === "string");
-  else if (typeof saved?.trend === "string") window.legendSel.trend = [saved.trend];
-  if (!window.legendSel.trend.length) window.legendSel.trend = ["__all__"];
-  // 凡例の複数選択（推移以外も含む）
-  if (saved?.legend && typeof saved.legend === "object") {
-    for (const [scope, keys] of Object.entries(saved.legend)) {
-      if (Array.isArray(keys)) {
-        window.legendSel[scope] = keys.filter((k) => typeof k === "string");
-      }
-    }
+  // 推移の選択は単一選択。複数選択だった頃の保存値（配列）は先頭だけ受ける
+  const trend = Array.isArray(saved?.trend) ? saved.trend[0] : saved?.trend;
+  if (typeof trend === "string" && trend) window.trendSel = trend;
+  // 凡例の複数選択は日次グラフだけ。それ以外の範囲の保存値は捨てる
+  if (Array.isArray(saved?.legend?.realtime)) {
+    window.legendSel.realtime = saved.legend.realtime.filter((k) => typeof k === "string");
   }
   window.showMetric();
 }
 
 function saveView() {
   const tab = document.querySelector('input[name="period"]:checked').id;
-  const legend = Object.fromEntries(
-    Object.entries(window.legendSel).map(([scope, keys]) => [scope, [...keys]]),
-  );
+  const legend = { realtime: [...(window.legendSel.realtime ?? [])] };
   patchLayout({
-    view: { tab, metric: window.curMetric, trend: [...window.legendSel.trend], legend },
+    view: { tab, metric: window.curMetric, trend: [window.trendSel], legend },
   });
   window.reportLayout = getLayout();
 }

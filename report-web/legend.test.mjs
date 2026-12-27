@@ -1,5 +1,6 @@
-// 凡例の複数選択（案B）の描画側の固定。操作そのものは SORT_SCRIPT の
-// applyLegend が担い、ここではボタン・対象系列・解除・既定の形を確かめる。
+// 凡例の複数選択（案B）は日次グラフだけに効く。週次・月次のモデル別
+// 推移、モデル別単価、利用割合は従来の表示（推移は単一選択のチップ）で、
+// 強調の対象にしない。操作そのものは SORT_SCRIPT の applyLegend が担う。
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildHtml } from "./render.mjs";
@@ -43,28 +44,22 @@ const body = {
 };
 const html = buildHtml(body, "2026-12-27");
 
-test("凡例は複数選択のボタンで、解除ボタンを持つ", () => {
-  for (const scope of ["trend", "unitprice-last_7d", "share-last_7d", "share-last_30d"]) {
-    assert.ok(html.includes(`data-legend-root="${scope}"`), scope);
-  }
-  assert.ok(html.includes('data-legend-item="claude-opus-5-6"'));
-  assert.ok(html.includes('data-legend-item="output"'));
-  assert.ok(html.includes("すべて表示"));
-  assert.ok(html.includes("トータルに戻す"));
-  // 選択の反映と複数選択のトグルが操作スクリプトにある
-  assert.ok(html.includes("function applyLegend()"));
-  assert.ok(html.includes("sel.splice(i, 1)"));
-});
-
-test("推移は既定がトータルのみで、全系列を重ねて描く", () => {
-  assert.ok(html.includes('data-legend-default="__all__"'));
-  assert.ok(html.includes('data-legend-series="__all__" class="legend-on"'));
-  assert.ok(html.includes('data-tsvg="tokens"'));
-  assert.ok(html.includes('data-tsvg="cost" hidden'));
-  assert.ok(!html.includes('data-tsvg="__all__:tokens"'));
-  // 縦軸を引き直すための系列値を持つ
-  assert.ok(html.includes("data-cur="));
-  assert.ok(html.includes("function layoutTrend(root, sel)"));
+test("週次・月次は凡例強調の対象にしない", () => {
+  // 凡例ボタン・系列キー・解除ボタンを持たない（操作スクリプト内の
+  // セレクタ文字列は除くため、属性の形で確かめる）
+  assert.ok(!html.includes(' data-legend-root="'));
+  assert.ok(!html.includes(' data-legend-item="'));
+  assert.ok(!html.includes(' data-legend-series="'));
+  assert.ok(!html.includes("data-legend-clear hidden"));
+  assert.ok(!html.includes("トータルに戻す"));
+  // 推移は単一選択のチップで、系列ごとに SVG を切り替える従来の形
+  assert.ok(html.includes('data-tchip="__all__" class="active"'));
+  assert.ok(html.includes('data-tsvg="__all__:tokens"'));
+  assert.ok(html.includes('data-tsvg="claude-opus-5-6:cost" hidden'));
+  assert.ok(!html.includes("data-cur="));
+  assert.ok(!html.includes("function layoutTrend"));
+  // 単価のカテゴリ凡例と利用割合の凡例は静的な表示
+  assert.ok(html.includes('<div class="cat-legend"><span><i style="background:#9aa5b1"></i>キャッシュ読</span>'));
 });
 
 test("日次は凡例ボタンと棒・内訳の系列キーを持つ", () => {
@@ -84,4 +79,7 @@ test("日次は凡例ボタンと棒・内訳の系列キーを持つ", () => {
   assert.ok(rt.includes('<rect data-legend-series="claude-opus-5-6"'));
   assert.ok(rt.includes('<div class="row" data-legend-series="claude-opus-5-6">'));
   assert.ok(rt.includes("すべて表示"));
+  // 選択の反映と複数選択のトグルが操作スクリプトにある
+  assert.ok(html.includes("function applyLegend()"));
+  assert.ok(html.includes("sel.splice(i, 1)"));
 });
