@@ -923,7 +923,6 @@ document.addEventListener('click', function (e) {
   }
 });
 (function () {
-  var ORDER_KEY = 'usage-report-chart-order';
   function items(panel) {
     return Array.prototype.slice.call(panel.querySelectorAll(':scope > [data-key]'));
   }
@@ -946,9 +945,6 @@ document.addEventListener('click', function (e) {
   // グラフ部分を描いた直後に呼ぶ。並び順と選択中の表示を反映する
   window.applyReportState = function () {
     var saved = window.reportLayout ? window.reportLayout.chartOrder : null;
-    if (!Array.isArray(saved) && !window.reportLayout) {
-      try { saved = JSON.parse(localStorage.getItem(ORDER_KEY)); } catch (e) {}
-    }
     if (Array.isArray(saved)) {
       document.querySelectorAll('.panel').forEach(function (p) { applyOrderTo(p, saved); });
     }
@@ -1014,13 +1010,8 @@ document.addEventListener('click', function (e) {
     d.item.classList.remove('drag-float');
     d.item.style.width = d.item.style.left = d.item.style.top = '';
     var order = items(d.panel).map(function (el) { return el.getAttribute('data-key'); });
-    if (window.saveReportLayout) {
-      window.reportLayout = window.reportLayout || {};
-      window.reportLayout.chartOrder = order;
-      window.saveReportLayout({ chartOrder: order });
-    } else {
-      try { localStorage.setItem(ORDER_KEY, JSON.stringify(order)); } catch (e) {}
-    }
+    // 保存先はサーバ側だけ。単体HTMLでは並び替えを保持しない
+    if (window.saveReportLayout) window.saveReportLayout({ chartOrder: order });
     document.querySelectorAll('.panel').forEach(function (p) {
       if (p !== d.panel) applyOrderTo(p, order);
     });

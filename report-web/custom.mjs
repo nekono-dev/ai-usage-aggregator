@@ -26,6 +26,8 @@ const CATALOG = new Map(
     parts.map(([part, name, wide]) => [`${period}:${part}`, { period, label, part, name, wide }]),
   ),
 );
+// 部品IDの一覧。サーバ側の検証（app/main.py）と対応させる
+export const CUSTOM_CATALOG_IDS = [...CATALOG.keys()];
 const EDGE_PX = 70; // 画面の端からこの範囲へドラッグしている間は、自動で送る
 const SCROLL_PX = 10;
 
@@ -38,18 +40,30 @@ let layout = []; // [{ id, wide }] を並び順に持つ
 let editing = false;
 let drag = null;
 
+function sanitize(saved) {
+  if (!Array.isArray(saved)) return [];
+  // 無くなった部品や重複は捨てる
+  const seen = new Set();
+  return saved
+    .filter((t) => CATALOG.has(t?.id) && !seen.has(t.id) && seen.add(t.id))
+    .map(({ id, wide }) => ({ id, wide: !!wide }));
+}
+
 function load() {
   try {
-    const saved = getLayout().dashboard;
-    if (!Array.isArray(saved)) return [];
-    // 無くなった部品や重複は捨てる
-    const seen = new Set();
-    return saved
-      .filter((t) => CATALOG.has(t?.id) && !seen.has(t.id) && seen.add(t.id))
-      .map(({ id, wide }) => ({ id, wide: !!wide }));
+    return sanitize(getLayout().dashboard);
   } catch {
     return []; // 読めない環境では空の状態から始める
   }
+}
+
+// 他の端末で変えた配置を差し替える。編集中・ドラッグ中は呼び出し側で見送る
+export function applyCustomLayout(saved) {
+  const next = sanitize(saved);
+  if (JSON.stringify(next) === JSON.stringify(layout)) return;
+  layout = next;
+  if (!layout.length) editing = false;
+  if (panel) render();
 }
 
 function save() {
@@ -229,6 +243,9 @@ export function showCustom(newBody) {
 
 // 並べ替えの途中は、グラフの差し替えを待つ
 export const customBusy = () => drag !== null;
+
+// 編集中・ドラッグ中は、他の端末の配置を適用しない
+export const customEditing = () => editing || drag !== null;
 
 // 日次の部品を置いている間は、日次タブと同じ間隔で更新する
 export const customHasDaily = () => layout.some((t) => CATALOG.get(t.id).period === DAILY);
