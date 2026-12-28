@@ -4,13 +4,47 @@
 // 1分より短いときは、直近分だけを /api/realtime から取り直す。
 // 週次・月次は前日までの集計なので、指定によらず1分ごとに取り直す。
 import { asOfLine, buildPanels } from "/render.mjs";
-import { customBusy, customHasDaily, mountCustom, showCustom } from "/custom.mjs";
-import { drawRealtime, mergeTimeline, mountRealtime, showRealtime } from "/realtime.mjs";
+import { applyCustomLayout, customBusy, customEditing, customHasDaily, mountCustom, showCustom } from "/custom.mjs";
+import { applyRealtimeHours, drawRealtime, mergeTimeline, mountRealtime, showRealtime } from "/realtime.mjs";
 import { applyTrend, mountTrend, trendPressed } from "/trend.mjs";
-import { getLayout, initLayout, patchLayout, retryLayoutSave } from "/layout.mjs";
+import { getLayout, initLayout, layoutSaveFailed, patchLayout, retryLayoutSave, subscribeLayout, syncLayout } from "/layout.mjs";
 
-// レイアウト情報（カスタム配置、並び、表示設定）はサーバ側から読み、
-// 旧 localStorage 値は初回だけ移行する。部品を置く前に読み終える
+const message = document.getElementById("message");
+let layoutReady = false; // 部品を置き終えるまでは、保存失敗の表示だけ受ける
+
+// 保存できないときは、更新ボタンの隣に最小限だけ示す
+function showLayoutSaveState() {
+  if (layoutSaveFailed()) {
+    message.textContent = "配置を保存できませんでした。";
+  } else if (message.textContent === "配置を保存できませんでした。") {
+    message.textContent = "";
+  }
+}
+
+// 他の端末の変更を、変わった項目だけ画面へ反映する
+function applyRemoteLayout(changed) {
+  const layout = getLayout();
+  for (const field of changed) {
+    if (field === "dashboard") applyCustomLayout(layout.dashboard);
+    else if (field === "chartOrder") window.applyReportState();
+    else if (field === "view") restoreView();
+    else if (field === "realtimeHours") applyRealtimeHours(layout.realtimeHours);
+    else if (field === "refreshSec") {
+      intervalSec = parseInterval(String(layout.refreshSec ?? "")) ?? intervalSec;
+      intervalInput.value = intervalSec;
+    }
+  }
+}
+
+subscribeLayout(({ changed, source }) => {
+  // patchLayout で state が差し替わっても、操作スクリプトの参照を最新に保つ
+  window.reportLayout = getLayout();
+  showLayoutSaveState();
+  if (layoutReady && source === "remote") applyRemoteLayout(changed);
+});
+
+// レイアウト情報（カスタム配置、並び、表示設定）はサーバ側から読む。
+// 部品を置く前に読み終える。届かないときは初期値で表示する
 await initLayout();
 window.reportLayout = getLayout();
 window.saveReportLayout = patchLayout;
@@ -25,7 +59,6 @@ const MAX_SEC = 3600;
 
 const tabs = document.querySelector(".tabs");
 const asOf = document.getElementById("as-of");
-const message = document.getElementById("message");
 const button = document.getElementById("refresh");
 mountRealtime(tabs);
 mountTrend(tabs);
@@ -91,7 +124,6 @@ function saveView() {
   patchLayout({
     view: { tab, metric: window.curMetric, trend: [window.trendSel], legend },
   });
-  window.reportLayout = getLayout();
 }
 
 async function request(url) {
@@ -136,6 +168,15 @@ async function savedReport() {
   }
 }
 
+// 編集中・ドラッグ中の項目は、他の端末の変更で上書きしない
+function protectedFields() {
+  const protect = new Set();
+  if (customEditing()) protect.add("dashboard");
+  if (document.querySelector(".drag-float")) protect.add("chartOrder");
+  if (document.activeElement === intervalInput) protect.add("refreshSec");
+  return protect;
+}
+
 async function refresh(recentOnly = false) {
   // ドラッグ中に差し替えると操作が途切れるため見送る
   if (loading || document.querySelector(".drag-float")) return;
@@ -146,9 +187,12 @@ async function refresh(recentOnly = false) {
     button.disabled = true;
   }
   try {
+    // 全体更新の周期で、他の端末のレイアウト変更も取り直す
+    if (!recentOnly) syncLayout(protectedFields());
     show(await (recentOnly ? fetchRecent() : fetchReport()));
     failed = false;
     message.textContent = "";
+    showLayoutSaveState();
   } catch (err) {
     failed = true;
     if (shownBody === null) {
@@ -221,9 +265,15 @@ button.addEventListener("click", () => {
   if (loading) requested = true;
   else refresh();
 });
-document.addEventListener("visibilitychange", refreshIfStale);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  syncLayout(protectedFields());
+  refreshIfStale();
+});
+window.addEventListener("focus", () => syncLayout(protectedFields()));
 window.addEventListener("online", () => { retryLayoutSave(); refresh(); });
 setInterval(refreshIfStale, 100); // 期限が来ているかの確認（通信はしない）
+layoutReady = true;
 refresh();
 
 if ("serviceWorker" in navigator) {

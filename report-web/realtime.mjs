@@ -294,6 +294,15 @@ function selectAt(svg, clientX) {
 
 const parseRange = (value) => RANGES.find(([h]) => String(h) === value)?.[0];
 
+// 他の端末で変えた表示期間を差し替える
+export function applyRealtimeHours(value) {
+  const next = parseRange(String(value ?? ""));
+  if (next === undefined || next === hours) return;
+  hours = next;
+  selected = null;
+  if (tabs) drawRealtime();
+}
+
 // 枠と操作の列を置く。操作の列（期間と更新間隔）はカスタムと共用するため、
 // タブのすぐ下に1つだけ置く。データが届く前に1回だけ呼ぶ
 export function mountRealtime(root) {

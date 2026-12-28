@@ -301,7 +301,7 @@ def timeline(hours: int = Query(default=24, ge=1, le=48),
 
 class DashboardTileIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    id: str = Field(pattern=r"^(today|weekly|monthly):[a-z]+$", max_length=64)
+    id: str = Field(pattern=r"^(today|last_7d|last_30d):[a-z]+$", max_length=64)
     wide: bool = False
 
 
